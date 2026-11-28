@@ -1,0 +1,99 @@
+{
+ "status": "PASS",
+ "train": {
+  "steps": 16,
+  "seed": 42,
+  "losses": [
+   6.653472,
+   2.278389,
+   7.819449,
+   4.478122,
+   2.189646,
+   1.643015,
+   6.552164,
+   3.203973,
+   4.64459,
+   3.533697,
+   3.032653,
+   4.985343,
+   9.427656,
+   7.267521,
+   4.14242,
+   3.346837
+  ],
+  "initial_loss": 6.653472,
+  "final_loss": 3.346837,
+  "all_finite": true,
+  "ckpt_path": "/root/gpufree-data/work/cotracker-ops/final/2306d7cf065c32a0/reference-e2e/e2e_ckpt.pt"
+ },
+ "eval": {
+  "strict_load_ok": true,
+  "n_val_sequences": 4,
+  "avg_mean_l2_error_px": 27.3648,
+  "avg_vis_accuracy": 0.8954,
+  "avg_pts_within_4px": 0.4308,
+  "avg_pts_within_16px": 0.5854,
+  "all_finite": true,
+  "per_sequence": [
+   {
+    "seq_name": "0016",
+    "mean_l2_error_px": 38.6399,
+    "vis_accuracy": 0.8864,
+    "pts_within_4px": 0.1232,
+    "pts_within_16px": 0.3683,
+    "all_finite": true
+   },
+   {
+    "seq_name": "0017",
+    "mean_l2_error_px": 53.8817,
+    "vis_accuracy": 0.8063,
+    "pts_within_4px": 0.089,
+    "pts_within_16px": 0.2516,
+    "all_finite": true
+   },
+   {
+    "seq_name": "0018",
+    "mean_l2_error_px": 13.3318,
+    "vis_accuracy": 0.9238,
+    "pts_within_4px": 0.7006,
+    "pts_within_16px": 0.7785,
+    "all_finite": true
+   },
+   {
+    "seq_name": "0019",
+    "mean_l2_error_px": 3.6057,
+    "vis_accuracy": 0.9653,
+    "pts_within_4px": 0.8102,
+    "pts_within_16px": 0.9431,
+    "all_finite": true
+   }
+  ]
+ },
+ "tree": "/root/gpufree-data/work/cotracker/ws/targets/reference",
+ "config": "configs/baseline.json",
+ "environment": {},
+ "source_digest": "c26d41caa12ea0a4d6194427a225875c43a66564e9bb2f530571ca8abae4dc34",
+ "inputs": [
+  {
+   "when": "start",
+   "ok": true,
+   "mismatches": {},
+   "checked": 2425,
+   "seconds": 3.4
+  },
+  {
+   "when": "end",
+   "ok": true,
+   "mismatches": {},
+   "checked": 2425,
+   "seconds": 3.5
+  }
+ ],
+ "cost": {
+  "gpu_hours": 0.0194,
+  "gpu_runs": 2,
+  "method": "GPU lock hold time x 1 GPU(s) (startup, warmup and failed runs included)"
+ },
+ "evaluator_sha256": "22b5b250dff76f34d0ae09e36181e60176bdf6690aed1188c1d7868fcf87445a",
+ "finished": "2026-11-28T14:52:24"
+}

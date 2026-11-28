@@ -1,0 +1,21 @@
+{
+  "source_commit": "dbb9ddb13c4a1a2b0568e4a3814107383aebd548",
+  "source_digest": "519269928575fbcaa76ce8b0b73c49de39553253a5dbdc4a0a8005b0ad732a05",
+  "evaluator_sha256": "22b5b250dff76f34d0ae09e36181e60176bdf6690aed1188c1d7868fcf87445a",
+  "rba_run": "wf-mx07rtiq-0b4eed",
+  "framework_commit": "9d1301de6995f0b54d2783f566ac8e014db1ccc7",
+  "official_harness_directory": "/root/gpufree-data/work/cotracker-r47-verification/ws/runs/clawo-final/1128_175831",
+  "reference_release_speedup": 3.0937,
+  "final_status": "PASS",
+  "speedup": 3.1058,
+  "reference_step": 0.8712,
+  "candidate_step": 0.2805,
+  "checkpoint": {
+    "path": "/root/gpufree-data/work/cotracker-ops/r47-final/519269928575fbca/e2e/e2e_ckpt.pt",
+    "bytes": 101888841,
+    "sha256": "f1be16da3a45739685374787e7943282cfd620e042b3a5dbd7c4cef433cfd6b2"
+  },
+  "independent_control": "equivalent",
+  "e2e": "PASS",
+  "promote": false
+}

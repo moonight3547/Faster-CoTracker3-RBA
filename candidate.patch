@@ -1,0 +1,2299 @@
+diff --git a/.gitignore b/.gitignore
+new file mode 100644
+index 0000000000000000000000000000000000000000..9ab96b91ccd07ff5d3ec4d4f01e0f33ca53e730b
+--- /dev/null
++++ b/.gitignore
+@@ -0,0 +1,4 @@
++__pycache__/
++*.py[cod]
++*.so
++build/
+diff --git a/cotracker/models/core/cotracker/blocks.py b/cotracker/models/core/cotracker/blocks.py
+index 12dd7992e8ff80a81a58d6a1b3bb25edcd975669..cd604ad079d7c5130753f6c8ef805ca01643a642 100644
+--- a/cotracker/models/core/cotracker/blocks.py
++++ b/cotracker/models/core/cotracker/blocks.py
+@@ -4,6 +4,8 @@
+ # This source code is licensed under the license found in the
+ # LICENSE file in the root directory of this source tree.
+ 
++import os
++
+ import torch
+ import torch.nn as nn
+ import torch.nn.functional as F
+@@ -67,8 +69,11 @@ class Mlp(nn.Module):
+         self.fc2 = linear_layer(hidden_features, out_features, bias=bias[1])
+         self.drop2 = nn.Dropout(drop_probs[1])
+ 
+-    def forward(self, x):
+-        x = self.fc1(x)
++    def forward(self, x, padded_weight=None):
++        if padded_weight is None:
++            x = self.fc1(x)
++        else:
++            x = F.linear(x, padded_weight, self.fc1.bias)
+         x = self.act(x)
+         x = self.drop1(x)
+         x = self.fc2(x)
+@@ -76,6 +81,59 @@ class Mlp(nn.Module):
+         return x
+ 
+ 
++class EncoderInstanceNorm(nn.InstanceNorm2d):
++    def __init__(self, channels):
++        super().__init__(channels)
++        self.fuse_bias_relu = os.getenv("COTRACKER_OPT_FUSE_ENCODER_ACT") == "1"
++
++    def supports_input(self, x):
++        return (x.is_cuda and x.dtype == torch.bfloat16 and x.ndim == 4
++                and x.is_contiguous(memory_format=torch.channels_last)
++                and 1 < x.shape[2] * x.shape[3] <= 131072
++                and 0 < x.numel() < 2**31 - 1024 and x.shape[0] < 65536
++                and x.shape[1] == self.num_features and x.shape[1] <= 32 * 65535
++                and torch.cuda.get_device_capability(x.device)[0] >= 8
++                and not self.affine and not self.track_running_stats)
++
++    def forward(self, x):
++        if self.supports_input(x):
++            from .nhwc_norm import instance_norm
++            return instance_norm(x, self.eps)[0]
++        return super().forward(x)
++
++
++def _conv_norm_relu(conv, norm, relu, x, residual=None, native_layout=False):
++    if (isinstance(norm, EncoderInstanceNorm) and norm.fuse_bias_relu and x.is_cuda and x.ndim == 4
++            and torch.is_autocast_enabled("cuda")
++            and torch.get_autocast_dtype("cuda") == torch.bfloat16 and conv.bias is not None
++            and not any(m._forward_hooks or m._forward_pre_hooks or m._backward_hooks
++                        or m._backward_pre_hooks for m in (conv, norm, relu))):
++        if native_layout:
++            y = conv._conv_forward(x.contiguous(), conv.weight.contiguous(), None)
++            y = y.contiguous(memory_format=torch.channels_last)
++        else:
++            y = conv._conv_forward(x, conv.weight, None)
++        bias = conv.bias.to(y.dtype)
++        if norm.supports_input(y) and bias.is_contiguous():
++            from .nhwc_norm import bias_norm_relu, residual_norm_relu
++            if (residual is not None and residual.device == y.device
++                    and residual.dtype == y.dtype and residual.shape == y.shape
++                    and residual.is_contiguous(memory_format=torch.channels_last)):
++                return residual_norm_relu(y, bias, residual, norm.eps)[0]
++            y = bias_norm_relu(y, bias, norm.eps)[0]
++        else:
++            y = relu(norm(y + bias.view(1, -1, 1, 1)))
++    else:
++        y = relu(norm(conv(x)))
++    return y if residual is None else relu(residual + y)
++
++
++def _encoder_norm(channels):
++    if os.getenv("COTRACKER_OPT_NHWC_ENCODER") == "1":
++        return EncoderInstanceNorm(channels)
++    return nn.InstanceNorm2d(channels)
++
++
+ class ResidualBlock(nn.Module):
+     def __init__(self, in_planes, planes, norm_fn="group", stride=1):
+         super(ResidualBlock, self).__init__()
+@@ -108,10 +166,10 @@ class ResidualBlock(nn.Module):
+                 self.norm3 = nn.BatchNorm2d(planes)
+ 
+         elif norm_fn == "instance":
+-            self.norm1 = nn.InstanceNorm2d(planes)
+-            self.norm2 = nn.InstanceNorm2d(planes)
++            self.norm1 = _encoder_norm(planes)
++            self.norm2 = _encoder_norm(planes)
+             if not stride == 1:
+-                self.norm3 = nn.InstanceNorm2d(planes)
++                self.norm3 = _encoder_norm(planes)
+ 
+         elif norm_fn == "none":
+             self.norm1 = nn.Sequential()
+@@ -129,8 +187,12 @@ class ResidualBlock(nn.Module):
+ 
+     def forward(self, x):
+         y = x
+-        y = self.relu(self.norm1(self.conv1(y)))
+-        y = self.relu(self.norm2(self.conv2(y)))
++        y = _conv_norm_relu(self.conv1, self.norm1, self.relu, y)
++        if (self.downsample is None and os.getenv("COTRACKER_OPT_FUSE_RESIDUAL") == "1"
++                and not any((nn.modules.module._global_forward_pre_hooks, nn.modules.module._global_forward_hooks,
++                             nn.modules.module._global_backward_pre_hooks, nn.modules.module._global_backward_hooks))):
++            return _conv_norm_relu(self.conv2, self.norm2, self.relu, y, residual=x)
++        y = _conv_norm_relu(self.conv2, self.norm2, self.relu, y)
+ 
+         if self.downsample is not None:
+             x = self.downsample(x)
+@@ -144,8 +206,8 @@ class BasicEncoder(nn.Module):
+         self.stride = stride
+         self.norm_fn = "instance"
+         self.in_planes = output_dim // 2
+-        self.norm1 = nn.InstanceNorm2d(self.in_planes)
+-        self.norm2 = nn.InstanceNorm2d(output_dim * 2)
++        self.norm1 = _encoder_norm(self.in_planes)
++        self.norm2 = _encoder_norm(output_dim * 2)
+ 
+         self.conv1 = nn.Conv2d(
+             input_dim,
+@@ -179,6 +241,9 @@ class BasicEncoder(nn.Module):
+                 if m.bias is not None:
+                     nn.init.constant_(m.bias, 0)
+ 
++        if os.getenv("COTRACKER_OPT_NHWC_ENCODER") == "1":
++            self.to(memory_format=torch.channels_last)
++
+     def _make_layer(self, dim, stride=1):
+         layer1 = ResidualBlock(self.in_planes, dim, self.norm_fn, stride=stride)
+         layer2 = ResidualBlock(dim, dim, self.norm_fn, stride=1)
+@@ -190,9 +255,8 @@ class BasicEncoder(nn.Module):
+     def forward(self, x):
+         _, _, H, W = x.shape
+ 
+-        x = self.conv1(x)
+-        x = self.norm1(x)
+-        x = self.relu1(x)
++        x = _conv_norm_relu(self.conv1, self.norm1, self.relu1, x,
++                            native_layout=os.getenv("COTRACKER_OPT_NATIVE_STEM_CONV") == "1")
+ 
+         a = self.layer1(x)
+         b = self.layer2(a)
+@@ -207,14 +271,26 @@ class BasicEncoder(nn.Module):
+                 align_corners=True,
+             )
+ 
+-        a = _bilinear_intepolate(a)
+-        b = _bilinear_intepolate(b)
+-        c = _bilinear_intepolate(c)
+-        d = _bilinear_intepolate(d)
+-
+-        x = self.conv2(torch.cat([a, b, c, d], dim=1))
+-        x = self.norm2(x)
+-        x = self.relu2(x)
++        height, width = H // self.stride, W // self.stride
++        features = (a, b, c, d)
++        if (os.getenv("COTRACKER_OPT_RESIZE_CONCAT") == "1" and a.is_cuda
++                and torch.is_autocast_enabled("cuda")
++                and torch.get_autocast_dtype("cuda") == torch.bfloat16
++                and torch.cuda.get_device_capability(a.device)[0] >= 8
++                and not (self.conv2._forward_hooks or self.conv2._forward_pre_hooks
++                         or self.conv2._backward_hooks or self.conv2._backward_pre_hooks)
++                and 1 < min(height, width) and max(height, width) <= 65535
++                and 0 < a.shape[0] <= 65535 and a.shape[0] * height * width * self.conv2.in_channels < 2**31-8192
++                and all(v.dtype == torch.bfloat16 and v.is_contiguous(memory_format=torch.channels_last)
++                        and v.numel() < 2**31-8192 and 1 < min(v.shape[-2:])
++                        and max(v.shape[-2:]) <= 65535 and v.shape[1] <= 32 * 65535
++                        and max(height / v.shape[-2], width / v.shape[-1]) <= 5 for v in features)):
++            from .resize_concat import resize_concat
++            x = resize_concat(*(v.permute(0, 2, 3, 1) for v in features),
++                              height, width).permute(0, 3, 1, 2)
++        else:
++            x = torch.cat([_bilinear_intepolate(v) for v in features], dim=1)
++        x = _conv_norm_relu(self.conv2, self.norm2, self.relu2, x)
+         x = self.conv3(x)
+         return x
+ 
+@@ -369,6 +445,10 @@ class Attention(nn.Module):
+         super().__init__()
+         inner_dim = dim_head * num_heads
+         context_dim = default(context_dim, query_dim)
++        self.pack_self_projections = os.getenv("COTRACKER_OPT_PACK_SELF_QKV") == "1"
++        self.use_rect_attention = os.getenv("COTRACKER_OPT_RECT_ATTENTION") == "1"
++        self.use_short_attention = os.getenv("COTRACKER_OPT_SHORT_ATTENTION") == "1"
++        self.use_sdpa = os.getenv("COTRACKER_OPT_SDPA") == "1"
+         self.scale = dim_head**-0.5
+         self.heads = num_heads
+ 
+@@ -380,21 +460,45 @@ class Attention(nn.Module):
+         B, N1, C = x.shape
+         h = self.heads
+ 
+-        q = self.to_q(x).reshape(B, N1, h, C // h).permute(0, 2, 1, 3)
+-        context = default(context, x)
+-        k, v = self.to_kv(context).chunk(2, dim=-1)
++        if (self.pack_self_projections and context is None and x.is_cuda
++                and torch.is_autocast_enabled("cuda")
++                and torch.get_autocast_dtype("cuda") == torch.bfloat16):
++            weight = torch.cat((self.to_q.weight, self.to_kv.weight))
++            bias = None
++            if self.to_q.bias is not None:
++                bias = torch.cat((self.to_q.bias, self.to_kv.bias))
++            q, k, v = F.linear(x, weight, bias).chunk(3, dim=-1)
++            context = x
++        else:
++            q = self.to_q(x)
++            context = default(context, x)
++            k, v = self.to_kv(context).chunk(2, dim=-1)
++        q = q.reshape(B, N1, h, C // h).permute(0, 2, 1, 3)
+ 
+         N2 = context.shape[1]
+         k = k.reshape(B, N2, h, C // h).permute(0, 2, 1, 3)
+         v = v.reshape(B, N2, h, C // h).permute(0, 2, 1, 3)
+ 
+-        sim = (q @ k.transpose(-2, -1)) * self.scale
+-
+-        if attn_bias is not None:
+-            sim = sim + attn_bias
+-        attn = sim.softmax(dim=-1)
++        if self.use_sdpa and q.is_cuda and q.dtype == torch.bfloat16 and attn_bias is None:
++            short = self.use_short_attention and max(N1, N2) <= 64
++            rectangular = (self.use_rect_attention and 64 < max(N1, N2) <= 512
++                           and min(N1, N2) <= 64)
++            if ((short or rectangular) and torch.is_autocast_enabled("cuda")
++                    and C // h <= 64 and min(N1, N2) > 0
++                    and B * h * max(N1 * N2, max(N1, N2) * (C // h) * 3) < 2**31
++                    and torch.cuda.get_device_capability(q.device)[0] >= 8):
++                from .short_attention import attention
++                attended = attention(q, k, v, self.scale)[0]
++            else:
++                attended = F.scaled_dot_product_attention(q, k, v, scale=self.scale)
++        else:
++            sim = (q @ k.transpose(-2, -1)) * self.scale
++            if attn_bias is not None:
++                sim = sim + attn_bias
++            attn = sim.softmax(dim=-1)
++            attended = attn @ v
+ 
+-        x = (attn @ v).transpose(1, 2).reshape(B, N1, C)
++        x = attended.transpose(1, 2).reshape(B, N1, C)
+         return self.to_out(x)
+ 
+ 
+diff --git a/cotracker/models/core/cotracker/cotracker3_offline.py b/cotracker/models/core/cotracker/cotracker3_offline.py
+index 01990373612a7440ac6147acf5efd7f24e4dd5e2..5e61c9ef115e8845d24e5fae542b0e967ecf8e65 100644
+--- a/cotracker/models/core/cotracker/cotracker3_offline.py
++++ b/cotracker/models/core/cotracker/cotracker3_offline.py
+@@ -4,6 +4,8 @@
+ # This source code is licensed under the license found in the
+ # LICENSE file in the root directory of this source tree.
+ 
++import os
++
+ import torch
+ import torch.nn as nn
+ import torch.nn.functional as F
+@@ -15,6 +17,71 @@ torch.manual_seed(0)
+ class CoTrackerThreeOffline(CoTrackerThreeBase):
+     def __init__(self, **args):
+         super(CoTrackerThreeOffline, self).__init__(**args)
++        if os.getenv("COTRACKER_OPT_COMPILE_NHWC_ENCODER") == "1":
++            self.fnet.forward = torch.compile(
++                self.fnet.forward, fullgraph=True, dynamic=False,
++                options={"emulate_precision_casts": True, "layout_optimization": False},
++            )
++        update_options = {}
++        if os.getenv("COTRACKER_OPT_PRESERVE_UPDATE_CASTS") == "1":
++            update_options["emulate_precision_casts"] = True
++        if os.getenv("COTRACKER_OPT_GRAPH_UPDATEFORMER") == "1":
++            update_options["triton.cudagraphs"] = True
++        if os.getenv("COTRACKER_OPT_COMPILE_UPDATE_INPUT") == "1":
++            self._update_from_embeddings = torch.compile(
++                self._update_from_embeddings, fullgraph=True, dynamic=False, options=update_options
++            )
++        elif os.getenv("COTRACKER_OPT_COMPILE_UPDATEFORMER") == "1":
++            self.updateformer.forward = torch.compile(
++                self.updateformer.forward, fullgraph=True, dynamic=False, options=update_options
++            )
++
++    def _update_from_embeddings(self, vis, confidence, corr_embs, coords, add_space_attn):
++        B, T, N, _ = coords.shape
++        corr_embs = torch.cat(corr_embs, dim=-1)
++        corr_embs = corr_embs.view(B, T, N, corr_embs.shape[-1])
++
++        transformer_input = [vis[..., None], confidence[..., None], corr_embs]
++
++        rel_coords_forward = coords[:, :-1] - coords[:, 1:]
++        rel_coords_backward = coords[:, 1:] - coords[:, :-1]
++
++        rel_coords_forward = torch.nn.functional.pad(
++            rel_coords_forward, (0, 0, 0, 0, 0, 1)
++        )
++        rel_coords_backward = torch.nn.functional.pad(
++            rel_coords_backward, (0, 0, 0, 0, 1, 0)
++        )
++        scale = (
++            torch.tensor(
++                [self.model_resolution[1], self.model_resolution[0]],
++                device=coords.device,
++            )
++            / self.stride
++        )
++        rel_coords_forward = rel_coords_forward / scale
++        rel_coords_backward = rel_coords_backward / scale
++
++        rel_pos_emb_input = posenc(
++            torch.cat([rel_coords_forward, rel_coords_backward], dim=-1),
++            min_deg=0,
++            max_deg=10,
++        )  # batch, num_points, num_frames, 84
++        transformer_input.append(rel_pos_emb_input)
++
++        x = (
++            torch.cat(transformer_input, dim=-1)
++            .permute(0, 2, 1, 3)
++            .reshape(B * N, T, -1)
++        )
++
++        x = x + self.interpolate_time_embed(x, T)
++        x = x.view(B, N, T, -1)  # (B N) T D -> B N T D
++
++        return self.updateformer(
++            x,
++            add_space_attn=add_space_attn,
++        )
+ 
+     def forward(
+         self,
+@@ -89,43 +156,50 @@ class CoTrackerThreeOffline(CoTrackerThreeBase):
+             fmaps = torch.cat(fmaps, dim=1).reshape(-1, C_chunk, H_chunk, W_chunk)
+         else:
+             fmaps = self.fnet(video.reshape(-1, C_, H, W))
+-        fmaps = fmaps.permute(0, 2, 3, 1)
+-        fmaps = fmaps / torch.sqrt(
+-            torch.maximum(
+-                torch.sum(torch.square(fmaps), axis=-1, keepdims=True),
+-                torch.tensor(1e-12, device=fmaps.device),
+-            )
+-        )
+-        fmaps = fmaps.permute(0, 3, 1, 2).reshape(
+-            B, -1, self.latent_dim, H // self.stride, W // self.stride
+-        )
+-        fmaps = fmaps.to(dtype)
+-
+-        # We compute track features
+-        fmaps_pyramid = []
+-        track_feat_pyramid = []
+-        track_feat_support_pyramid = []
+-        fmaps_pyramid.append(fmaps)
+-        for i in range(self.corr_levels - 1):
+-            fmaps_ = fmaps.reshape(
+-                B * T, self.latent_dim, fmaps.shape[-2], fmaps.shape[-1]
++        if (os.getenv("COTRACKER_OPT_FUSE_FEATURE_PYRAMID") == "1"
++                and fmaps.is_cuda and fmaps.dtype == torch.bfloat16 and dtype == torch.float32
++                and torch.is_autocast_enabled("cuda")
++                and torch.get_autocast_dtype("cuda") == torch.bfloat16
++                and self.corr_levels == 4 and self.latent_dim == 128
++                and fmaps.shape[-1] % 8 == 0 and fmaps.shape[-2] % 8 == 0
++                and fmaps.shape[-2] // 8 <= 65535 and 0 < B * T <= 65535
++                and fmaps.numel() < 2**31 - 8192
++                and torch.cuda.get_device_capability(fmaps.device)[0] >= 8):
++            from .feature_pyramid import feature_pyramid
++            levels = feature_pyramid(fmaps.permute(0, 2, 3, 1).contiguous())[:4]
++            fmaps_pyramid = [
++                v.permute(0, 3, 1, 2).reshape(B, T, self.latent_dim, *v.shape[1:3])
++                for v in levels
++            ]
++            fmaps = fmaps_pyramid[-1]
++        else:
++            fmaps = fmaps.permute(0, 2, 3, 1)
++            fmaps = fmaps / torch.sqrt(
++                torch.maximum(
++                    torch.sum(torch.square(fmaps), axis=-1, keepdims=True),
++                    torch.tensor(1e-12, device=fmaps.device),
++                )
+             )
+-            fmaps_ = F.avg_pool2d(fmaps_, 2, stride=2)
+-            fmaps = fmaps_.reshape(
+-                B, T, self.latent_dim, fmaps_.shape[-2], fmaps_.shape[-1]
++            fmaps = fmaps.permute(0, 3, 1, 2).reshape(
++                B, -1, self.latent_dim, H // self.stride, W // self.stride
+             )
+-            fmaps_pyramid.append(fmaps)
++            fmaps = fmaps.to(dtype)
+ 
+-        for i in range(self.corr_levels):
+-            track_feat, track_feat_support = self.get_track_feat(
+-                fmaps_pyramid[i],
+-                queried_frames,
+-                queried_coords / 2**i,
+-                support_radius=self.corr_radius,
+-            )
+-            track_feat_pyramid.append(track_feat.repeat(1, T, 1, 1))
+-            track_feat_support_pyramid.append(track_feat_support.unsqueeze(1))
++            # We compute track features
++            fmaps_pyramid = []
++            fmaps_pyramid.append(fmaps)
++            for i in range(self.corr_levels - 1):
++                fmaps_ = fmaps.reshape(
++                    B * T, self.latent_dim, fmaps.shape[-2], fmaps.shape[-1]
++                )
++                fmaps_ = F.avg_pool2d(fmaps_, 2, stride=2)
++                fmaps = fmaps_.reshape(
++                    B, T, self.latent_dim, fmaps_.shape[-2], fmaps_.shape[-1]
++                )
++                fmaps_pyramid.append(fmaps)
+ 
++        track_feat_pyramid = []
++        track_feat_support_pyramid = []
+         D_coords = 2
+ 
+         coord_preds, vis_preds, confidence_preds = [], [], []
+@@ -136,70 +210,99 @@ class CoTrackerThreeOffline(CoTrackerThreeBase):
+ 
+         r = 2 * self.corr_radius + 1
+ 
++        padding = 0
++        padded_weight = None
++        if os.getenv("COTRACKER_OPT_ALIGN_CORR_MLP") == "1" and fmaps.is_cuda:
++            padding = (-self.corr_mlp.fc1.in_features) % 32
++
++        use_patch_corr = (
++            os.getenv("COTRACKER_OPT_PATCH_CORR") == "1"
++            and fmaps.is_cuda and fmaps.dtype == torch.float32
++            and torch.is_autocast_enabled("cuda")
++            and torch.get_autocast_dtype("cuda") == torch.bfloat16
++            and self.latent_dim == 128 and r <= 7
++            and torch.cuda.get_device_capability(fmaps.device)[0] >= 8
++            and B * T <= 65535
++            and max(fmaps_pyramid[0].numel(), B * N * r**2 * self.latent_dim,
++                    B * T * N * (r**4 + padding)) < 2**31 - 8192
++        )
++        split_tail = (use_patch_corr and padding > 0 and r == 7
++                      and os.getenv("COTRACKER_OPT_SPLIT_CORR_TAIL") == "1")
++        if padding:
++            weight = self.corr_mlp.fc1.weight
++            if torch.is_autocast_enabled("cuda") and weight.dtype == torch.float32:
++                weight = weight.to(torch.get_autocast_dtype("cuda"))
++            if split_tail:
++                from .patch_corr import pack_tail
++                padded_weight = pack_tail(weight, r * r, padding)
++            else:
++                padded_weight = F.pad(weight, (0, padding))
++        if use_patch_corr:
++            from .patch_corr import correlate
++
++            patch_maps = [
++                f.permute(0, 1, 3, 4, 2).reshape(B * T, *f.shape[-2:], self.latent_dim).contiguous()
++                for f in fmaps_pyramid
++            ]
++
++        direct_support = (use_patch_corr and not queried_coords.requires_grad
++                          and queried_coords.dtype == torch.float32
++                          and os.getenv("COTRACKER_OPT_DIRECT_SUPPORT") == "1")
++        if direct_support:
++            from .support_sample import sample_support
++            supports = [
++                sample_support(patch_maps[i], queried_frames.contiguous(),
++                               (queried_coords / 2**i).contiguous(), T, self.corr_radius)
++                for i in range(self.corr_levels)
++            ]
++        else:
++            for i in range(self.corr_levels):
++                track_feat, track_feat_support = self.get_track_feat(
++                    fmaps_pyramid[i],
++                    queried_frames,
++                    queried_coords / 2**i,
++                    support_radius=self.corr_radius,
++                )
++                track_feat_pyramid.append(track_feat.repeat(1, T, 1, 1))
++                track_feat_support_pyramid.append(track_feat_support.unsqueeze(1))
++
+         for it in range(iters):
+             coords = coords.detach()  # B T N 2
+-            coords_init = coords.view(B * T, N, 2)
++            if (use_patch_corr and os.getenv("COTRACKER_OPT_SHARED_PATCH_EDGES") == "1"
++                    and T > 1 and coords.stride(1) == 0):
++                sampling_coords = coords[:, 0]
++            else:
++                sampling_coords = coords.reshape(B * T, N, 2)
+             corr_embs = []
+             corr_feats = []
+             for i in range(self.corr_levels):
+-                corr_feat = self.get_correlation_feat(
+-                    fmaps_pyramid[i], coords_init / 2**i
+-                )
+-                track_feat_support = (
+-                    track_feat_support_pyramid[i]
+-                    .view(B, 1, r, r, N, self.latent_dim)
+-                    .squeeze(1)
+-                    .permute(0, 3, 1, 2, 4)
+-                )
+-                corr_volume = torch.einsum(
+-                    "btnhwc,bnijc->btnhwij", corr_feat, track_feat_support
+-                )
+-                corr_emb = self.corr_mlp(corr_volume.reshape(B * T * N, r * r * r * r))
++                if direct_support:
++                    support = supports[i]
++                else:
++                    track_feat_support = (
++                        track_feat_support_pyramid[i]
++                        .view(B, 1, r, r, N, self.latent_dim)
++                        .squeeze(1)
++                        .permute(0, 3, 1, 2, 4)
++                    )
++                if use_patch_corr:
++                    if not direct_support:
++                        support = track_feat_support.reshape(B, N, r * r, self.latent_dim)
++                    volume = correlate(
++                        patch_maps[i], (sampling_coords / 2**i).contiguous(),
++                        support.to(torch.bfloat16).contiguous(), self.corr_radius, padding, split_tail,
++                    )
++                else:
++                    corr_feat = self.get_correlation_feat(fmaps_pyramid[i], coords_init / 2**i)
++                    corr_volume = torch.einsum(
++                        "btnhwc,bnijc->btnhwij", corr_feat, track_feat_support
++                    )
++                    volume = corr_volume.reshape(B * T * N, r ** 4)
++                    if padding:
++                        volume = F.pad(volume, (0, padding))
++                corr_emb = self.corr_mlp(volume, padded_weight=padded_weight)
+                 corr_embs.append(corr_emb)
+-            corr_embs = torch.cat(corr_embs, dim=-1)
+-            corr_embs = corr_embs.view(B, T, N, corr_embs.shape[-1])
+-
+-            transformer_input = [vis[..., None], confidence[..., None], corr_embs]
+-
+-            rel_coords_forward = coords[:, :-1] - coords[:, 1:]
+-            rel_coords_backward = coords[:, 1:] - coords[:, :-1]
+-
+-            rel_coords_forward = torch.nn.functional.pad(
+-                rel_coords_forward, (0, 0, 0, 0, 0, 1)
+-            )
+-            rel_coords_backward = torch.nn.functional.pad(
+-                rel_coords_backward, (0, 0, 0, 0, 1, 0)
+-            )
+-            scale = (
+-                torch.tensor(
+-                    [self.model_resolution[1], self.model_resolution[0]],
+-                    device=coords.device,
+-                )
+-                / self.stride
+-            )
+-            rel_coords_forward = rel_coords_forward / scale
+-            rel_coords_backward = rel_coords_backward / scale
+-
+-            rel_pos_emb_input = posenc(
+-                torch.cat([rel_coords_forward, rel_coords_backward], dim=-1),
+-                min_deg=0,
+-                max_deg=10,
+-            )  # batch, num_points, num_frames, 84
+-            transformer_input.append(rel_pos_emb_input)
+-
+-            x = (
+-                torch.cat(transformer_input, dim=-1)
+-                .permute(0, 2, 1, 3)
+-                .reshape(B * N, T, -1)
+-            )
+-
+-            x = x + self.interpolate_time_embed(x, T)
+-            x = x.view(B, N, T, -1)  # (B N) T D -> B N T D
+-
+-            delta = self.updateformer(
+-                x,
+-                add_space_attn=add_space_attn,
+-            )
++            delta = self._update_from_embeddings(vis, confidence, tuple(corr_embs), coords, add_space_attn)
+ 
+             delta_coords = delta[..., :D_coords].permute(0, 2, 1, 3)
+             delta_vis = delta[..., D_coords].permute(0, 2, 1)
+diff --git a/cotracker/models/core/cotracker/feature_pyramid.py b/cotracker/models/core/cotracker/feature_pyramid.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..a26cbf0c73db0c6428403e2659f85940bc48d9e8
+--- /dev/null
++++ b/cotracker/models/core/cotracker/feature_pyramid.py
+@@ -0,0 +1,116 @@
++"""Normalize channel vectors and pool four channel-last feature levels."""
++import torch
++import triton
++import triton.language as tl
++from torch.library import triton_op, wrap_triton
++
++
++@triton.jit
++def _xy(p):
++    # Morton order puts each 2x2 pooling window in four consecutive rows.
++    x = (p & 1) + ((p >> 1) & 2) + ((p >> 2) & 4)
++    y = ((p >> 1) & 1) + ((p >> 2) & 2) + ((p >> 3) & 4)
++    return x, y
++
++
++@triton.jit
++def _pool(v, N: tl.constexpr, C: tl.constexpr):
++    even, odd = tl.split(v.reshape((N, 2, 2, C)).permute(0, 3, 1, 2))
++    a, c = tl.split(even)
++    b, d = tl.split(odd)
++    return (((a + b) + c) + d) * 0.25
++
++
++@triton.jit
++def _indices(frame, x, y, H: tl.constexpr, W: tl.constexpr, TILE: tl.constexpr):
++    return (frame * H + tl.program_id(1) * TILE + y) * W + tl.program_id(0) * TILE + x
++
++
++@triton.jit
++def _pyramid(X, P0, P1, P2, P3, Den, H: tl.constexpr, W: tl.constexpr, C: tl.constexpr):
++    frame = tl.program_id(2)
++    ch = tl.arange(0, C)
++    x, y = _xy(tl.arange(0, 64))
++    pixels = _indices(frame, x, y, H, W, 8)
++    ix = pixels[:, None] * C + ch[None, :]
++    f = tl.load(X + ix).to(tl.float32)
++    sq = tl.sum(f * f, 1)
++    den = tl.sqrt_rn(tl.where(sq < 1e-12, 1e-12, sq))
++    v0 = tl.div_rn(f, den[:, None])
++    tl.store(Den + pixels, den)
++    tl.store(P0 + ix, v0)
++    v1 = _pool(v0, 16, C)
++    x, y = _xy(tl.arange(0, 16))
++    ix1 = _indices(frame, x, y, H//2, W//2, 4)
++    tl.store(P1 + ix1[:, None] * C + ch[None, :], v1)
++    v2 = _pool(v1, 4, C)
++    x, y = _xy(tl.arange(0, 4))
++    ix2 = _indices(frame, x, y, H//4, W//4, 2)
++    tl.store(P2 + ix2[:, None] * C + ch[None, :], v2)
++    v3 = _pool(v2, 1, C)
++    ix3 = (frame * (H//8) + tl.program_id(1)) * (W//8) + tl.program_id(0)
++    tl.store(P3 + ix3 * C + ch, tl.reshape(v3, (C,)))
++
++
++@triton.jit
++def _adjoint(X, Den, G0, G1, G2, G3, DX, H: tl.constexpr, W: tl.constexpr,
++             C: tl.constexpr, ROWS: tl.constexpr):
++    frame = tl.program_id(1)
++    ch = tl.arange(0, C)
++    pix = tl.program_id(0) * ROWS + tl.arange(0, ROWS)
++    y, x = pix // W, pix % W
++    i0 = frame * H*W + pix
++    ix = i0[:, None] * C + ch[None, :]
++    ix1 = ((frame*(H//2) + y//2) * (W//2) + x//2)[:, None] * C + ch[None, :]
++    ix2 = ((frame*(H//4) + y//4) * (W//4) + x//4)[:, None] * C + ch[None, :]
++    ix3 = ((frame*(H//8) + y//8) * (W//8) + x//8)[:, None] * C + ch[None, :]
++    g2 = tl.load(G2 + ix2) + tl.load(G3 + ix3) * 0.25
++    g1 = tl.load(G1 + ix1) + g2 * 0.25
++    g = tl.load(G0 + ix) + g1 * 0.25
++    f = tl.load(X + ix).to(tl.float32)
++    den = tl.load(Den + i0)
++    normed = tl.div_rn(f, den[:, None])
++    gd = tl.sum(-g * tl.div_rn(normed, den[:, None]), 1)
++    gs = tl.div_rn(gd, 2. * den)
++    sq = tl.sum(f * f, 1)
++    gs = tl.where(sq < 1e-12, 0., tl.where(sq == 1e-12, gs * 0.5, gs))
++    # The numerator and square cast have separate BF16 input gradients upstream.
++    direct = tl.div_rn(g, den[:, None]).to(tl.bfloat16).to(tl.float32)
++    radial = ((2. * f) * gs[:, None]).to(tl.bfloat16).to(tl.float32)
++    tl.store(DX + ix, direct + radial)
++
++
++@triton_op("cotracker::feature_pyramid", mutates_args={})
++def feature_pyramid(x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
++    frames, h, w, c = x.shape
++    levels = [x.new_empty((frames, h//s, w//s, c), dtype=torch.float32) for s in (1, 2, 4, 8)]
++    den = x.new_empty((frames, h, w), dtype=torch.float32)
++    wrap_triton(_pyramid)[(w//8, h//8, frames)](x, *levels, den, h, w, c,
++                                                enable_fp_fusion=False, num_warps=8)
++    return (*levels, den)
++
++
++@triton_op("cotracker::feature_pyramid_backward", mutates_args={})
++def _backward_op(x: torch.Tensor, den: torch.Tensor, g0: torch.Tensor, g1: torch.Tensor,
++                 g2: torch.Tensor, g3: torch.Tensor) -> torch.Tensor:
++    frames, h, w, c = x.shape
++    dx = torch.empty_like(x)
++    wrap_triton(_adjoint)[(h*w//16, frames)](
++        x, den, g0.contiguous(), g1.contiguous(), g2.contiguous(), g3.contiguous(),
++        dx, h, w, c, 16, enable_fp_fusion=False,
++    )
++    return dx
++
++
++def _setup(ctx, inputs, output):
++    (x,) = inputs
++    den = output[-1]
++    ctx.mark_non_differentiable(den)
++    ctx.save_for_backward(x, den)
++
++
++def _backward(ctx, g0, g1, g2, g3, unused):
++    return _backward_op(*ctx.saved_tensors, g0, g1, g2, g3)
++
++
++feature_pyramid.register_autograd(_backward, setup_context=_setup)
+diff --git a/cotracker/models/core/cotracker/floor_gather.py b/cotracker/models/core/cotracker/floor_gather.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..e892d0194da74136fad436f27f2a379b40bd3ce6
+--- /dev/null
++++ b/cotracker/models/core/cotracker/floor_gather.py
+@@ -0,0 +1,95 @@
++"""Bin each bilinear sample once, then fold its four directional contributions."""
++import torch
++import triton
++import triton.language as tl
++from torch.library import wrap_triton
++
++from .patch_corr import _pixel
++
++
++@triton.jit
++def _bins(XY, Count, Cursor, Indices, Frac, N: tl.constexpr, H: tl.constexpr,
++          W: tl.constexpr, R: tl.constexpr, WRITE: tl.constexpr, BLOCK: tl.constexpr):
++    frame = tl.program_id(1)
++    sample = tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)
++    active = sample < N * R * R
++    row = sample % (R * R)
++    center = (frame * N + sample // (R * R)) * 2
++    x = _pixel(tl.load(XY + center, active, 0.), row // R - R // 2, W)
++    y = _pixel(tl.load(XY + center + 1, active, 0.), row % R - R // 2, H)
++    ix, iy = x.to(tl.int32), y.to(tl.int32)
++    pixel = (frame * H + iy) * W + ix
++    if WRITE:
++        dest = tl.atomic_add(Cursor + pixel, 1, active, sem="relaxed")
++        tl.store(Indices + dest, frame * N * R * R + sample, active)
++        tl.store(Frac + 2 * dest, x - ix, active)
++        tl.store(Frac + 2 * dest + 1, y - iy, active)
++    else:
++        tl.atomic_add(Count + pixel, 1, active, sem="relaxed")
++
++
++@triton.jit
++def _directional(Starts, Indices, Frac, DP, Parts, C: tl.constexpr,
++                 BC: tl.constexpr, K: tl.constexpr):
++    pixel = tl.program_id(0)
++    c = tl.program_id(1) * BC + tl.arange(0, BC)
++    start = tl.load(Starts + pixel)
++    end = tl.load(Starts + pixel + 1)
++    i = tl.arange(0, K)
++    a = tl.full((K, BC), 0., tl.float32)
++    b = tl.full((K, BC), 0., tl.float32)
++    d = tl.full((K, BC), 0., tl.float32)
++    e = tl.full((K, BC), 0., tl.float32)
++    for base in range(start, end, K):
++        j = base + i
++        valid = j < end
++        sample = tl.load(Indices + j, valid, 0)
++        fx = tl.load(Frac + 2 * j, valid, 0.)
++        fy = tl.load(Frac + 2 * j + 1, valid, 0.)
++        g = tl.load(DP + sample[:, None] * C + c[None, :], valid[:, None], 0.).to(tl.float32)
++        a += ((1. - fx) * (1. - fy))[:, None] * g
++        b += (fx * (1. - fy))[:, None] * g
++        d += ((1. - fx) * fy)[:, None] * g
++        e += (fx * fy)[:, None] * g
++    out = Parts + pixel * (4 * C) + c
++    tl.store(out, tl.sum(a, 0))
++    tl.store(out + C, tl.sum(b, 0))
++    tl.store(out + 2 * C, tl.sum(d, 0))
++    tl.store(out + 3 * C, tl.sum(e, 0))
++
++
++@triton.jit
++def _fold(Parts, DX, TOTAL: tl.constexpr, H: tl.constexpr, W: tl.constexpr,
++          C: tl.constexpr, BLOCK: tl.constexpr):
++    i = tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)
++    pixel, channel = i // C, i % C
++    valid = i < TOTAL
++    x, y = pixel % W, pixel // W % H
++    base = 4 * pixel * C + channel
++    a = tl.load(Parts + base, valid, 0.)
++    b = tl.load(Parts + base - 3 * C, valid & (x > 0), 0.)
++    d = tl.load(Parts + base - (4 * W - 2) * C, valid & (y > 0), 0.)
++    e = tl.load(Parts + base - (4 * W + 1) * C, valid & (x > 0) & (y > 0), 0.)
++    tl.store(DX + i, a + b + d + e, valid)
++
++
++def floor_gather(dp, coords, features, tracks, r):
++    frames, h, w, c = features.shape
++    pixels = frames * h * w
++    samples = frames * tracks * r * r
++    counts = torch.zeros(pixels + 1, dtype=torch.int32, device=dp.device)
++    ids = counts.new_empty(samples)
++    frac = features.new_empty((samples, 2))
++    grid = (triton.cdiv(tracks * r * r, 256), frames)
++    wrap_triton(_bins)[grid](coords, counts[1:], counts, ids, frac, tracks, h, w, r,
++                             False, 256, enable_fp_fusion=False)
++    starts = counts.cumsum(0, dtype=torch.int32)
++    cursor = starts.clone()
++    wrap_triton(_bins)[grid](coords, counts, cursor, ids, frac, tracks, h, w, r,
++                             True, 256, enable_fp_fusion=False)
++    parts = features.new_empty((pixels, 4, c))
++    wrap_triton(_directional)[(pixels, c // 64)](starts, ids, frac, dp, parts, c, 64, 16)
++    dx = torch.empty_like(features)
++    wrap_triton(_fold)[(triton.cdiv(dx.numel(), 512),)](
++        parts, dx, dx.numel(), h, w, c, 512)
++    return dx
+diff --git a/cotracker/models/core/cotracker/native_norm_stats.py b/cotracker/models/core/cotracker/native_norm_stats.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..d211a0bf7db178108ce5c7a7ece8607201361a3b
+--- /dev/null
++++ b/cotracker/models/core/cotracker/native_norm_stats.py
+@@ -0,0 +1,77 @@
++"""Reproduce native contiguous instance-norm Welford statistics on NHWC values."""
++import torch
++import triton
++import triton.language as tl
++from torch.library import wrap_triton
++
++
++@triton.jit
++def _lane_stats(X, Bias, Parts, S: tl.constexpr, C: tl.constexpr, FUSED: tl.constexpr,
++                BC: tl.constexpr):
++    group, cg, frame = tl.program_id(0),tl.program_id(1),tl.program_id(2)
++    lane = group*32 + tl.arange(0,32)
++    c = cg*BC + tl.arange(0,BC)
++    mean = tl.full((32,BC),0.,tl.float32)
++    var = tl.full((32,BC),0.,tl.float32)
++    if FUSED:
++        bias = tl.load(Bias+c,c<C,0.).to(tl.float32)
++    for tile in range(triton.cdiv(S,512)):
++        s = tile*512 + lane
++        x = tl.load(X + (frame*S+s[:,None])*C + c[None,:],
++                    (s[:,None]<S) & (c[None,:]<C),0.).to(tl.float32)
++        if FUSED:
++            x = (x+bias[None,:]).to(tl.bfloat16).to(tl.float32)
++        delta = x - mean
++        new_mean = mean + tl.div_rn(delta, (tile+1).to(tl.float32))
++        var = tl.where(s[:,None]<S, tl.fma(delta,x-new_mean,var),var)
++        mean = tl.where(s[:,None]<S,new_mean,mean)
++    offset = ((frame*C+c[:,None])*2)*512 + lane[None,:]
++    tl.store(Parts+offset,tl.trans(mean),c[:,None]<C)
++    tl.store(Parts+offset+512,tl.trans(var),c[:,None]<C)
++
++
++@triton.jit
++def _warp_merge(mean, var, count, lane):
++    for i in tl.static_range(5):
++        other = lane ^ (1 << i)
++        om = tl.gather(mean,other,0)
++        ov = tl.gather(var,other,0)
++        on = tl.gather(count,other,0)
++        scale = tl.div_rn(1.,tl.maximum(count+on,1).to(tl.float32))
++        delta = mean-om
++        weight = delta*delta*count.to(tl.float32)*on.to(tl.float32)
++        var += tl.fma(weight,scale,ov)
++        mean = tl.fma(count.to(tl.float32),mean,on.to(tl.float32)*om)*scale
++        count += on
++    return mean,var,count
++
++
++@triton.jit
++def _finish(Parts, Mean, Inv, S: tl.constexpr, EPS: tl.constexpr):
++    channel = tl.program_id(0)
++    lane = tl.arange(0,512)
++    m = tl.load(Parts+channel*1024+lane)
++    v = tl.load(Parts+channel*1024+512+lane)
++    n = (S+511-lane)//512
++    m,v,n = _warp_merge(m,v,n,lane)
++    w = tl.arange(0,32)
++    leader = (w%16)*32
++    m2 = tl.where(w<16,tl.gather(m,leader,0),0.)
++    v2 = tl.where(w<16,tl.gather(v,leader,0),0.)
++    n2 = tl.where(w<16,tl.gather(n,leader,0),0)
++    m2,v2,n2 = _warp_merge(m2,v2,n2,w)
++    mean = tl.sum(tl.where(w==0,m2,0.),0)
++    var = tl.sum(tl.where(w==0,v2,0.),0)
++    tl.store(Mean+channel,mean)
++    tl.store(Inv+channel,tl.rsqrt(tl.div_rn(var,S)+EPS))
++
++
++def native_stats(x,eps,bias):
++    n,c,h,w=x.shape
++    parts=x.new_empty((n,c,2,512),dtype=torch.float32)
++    mean=x.new_empty((n,c),dtype=torch.float32)
++    inv=torch.empty_like(mean)
++    wrap_triton(_lane_stats)[(16,triton.cdiv(c,16),n)](
++        x,x if bias is None else bias,parts,h*w,c,bias is not None,16,enable_fp_fusion=False)
++    wrap_triton(_finish)[(n*c,)](parts,mean,inv,h*w,eps,enable_fp_fusion=False)
++    return mean,inv
+diff --git a/cotracker/models/core/cotracker/nhwc_norm.py b/cotracker/models/core/cotracker/nhwc_norm.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..afb03a7017fdfa69c0b70f26bc083d7fd586cf4d
+--- /dev/null
++++ b/cotracker/models/core/cotracker/nhwc_norm.py
+@@ -0,0 +1,292 @@
++"""Instance normalization for channel-last BF16 encoder activations."""
++import os
++
++import torch
++import triton
++import triton.language as tl
++from torch.library import triton_op, wrap_triton
++
++
++@triton.jit
++def _partials(X, G, Mean, Inv, Bias, Part, S: tl.constexpr, C: tl.constexpr, NB: tl.constexpr,
++              BS: tl.constexpr, BC: tl.constexpr, BACK: tl.constexpr, FUSED: tl.constexpr):
++    tile, group, frame = tl.program_id(0), tl.program_id(1), tl.program_id(2)
++    s = tile * BS + tl.arange(0, BS)
++    c = group * BC + tl.arange(0, BC)
++    ix = (frame * S + s[:, None]) * C + c[None, :]
++    valid = (s[:, None] < S) & (c[None, :] < C)
++    x = tl.load(X + ix, valid, other=0.).to(tl.float32)
++    if FUSED:
++        bias = tl.load(Bias + c, c < C, other=0.).to(tl.float32)
++        x = tl.where(valid, (x + bias[None, :]).to(tl.bfloat16).to(tl.float32), 0.)
++    if BACK:
++        g = tl.load(G + ix, valid, other=0.).to(tl.float32)
++        mean = tl.load(Mean + frame * C + c, c < C, other=0.)
++        if FUSED:
++            inv = tl.load(Inv + frame * C + c, c < C, other=0.)
++            normalized = ((x - mean[None, :]) * inv[None, :]).to(tl.bfloat16)
++            g = tl.where(normalized <= 0, 0., g)
++        a = tl.sum(g, 0)
++        b = tl.sum(g * (x - mean[None, :]), 0)
++    else:
++        n = tl.minimum(BS, S - tile * BS)
++        a = tl.sum(x, 0) / n
++        centered = tl.where(valid, x - a[None, :], 0.)
++        b = tl.sum(centered * centered, 0)
++    base = ((frame * NB + tile) * 2) * C + c
++    tl.store(Part + base, a, c < C)
++    tl.store(Part + base + C, b, c < C)
++
++
++@triton.jit
++def _combine(Part, Inv, A, B, EPS: tl.constexpr, S: tl.constexpr, C: tl.constexpr,
++             NB: tl.constexpr, BS: tl.constexpr, BL: tl.constexpr, BC: tl.constexpr,
++             BACK: tl.constexpr):
++    frame = tl.program_id(1)
++    t = tl.arange(0, BL)
++    c = tl.program_id(0) * BC + tl.arange(0, BC)
++    idx = ((frame * NB + t[:, None]) * 2) * C + c[None, :]
++    mask = (t[:, None] < NB) & (c[None, :] < C)
++    a = tl.load(Part + idx, mask, other=0.)
++    b = tl.load(Part + idx + C, mask, other=0.)
++    if BACK:
++        inv = tl.load(Inv + frame * C + c, c < C, other=0.)
++        m = tl.sum(a, axis=0) / S
++        v = tl.sum(b, axis=0) / S * inv * inv
++    else:
++        n = tl.maximum(0, tl.minimum(BS, S - t * BS)).to(tl.float32)
++        m = tl.sum(a * n[:, None], 0) / S
++        diff = a - m[None, :]
++        var = tl.sum(b + n[:, None] * diff * diff, 0) / S
++        v = tl.rsqrt(var + EPS)
++    tl.store(A + frame * C + c, m, c < C)
++    tl.store(B + frame * C + c, v, c < C)
++
++
++@triton.jit
++def _transform(X, G, Mean, Inv, GA, GB, Bias, Skip, Y, SIZE: tl.constexpr, S: tl.constexpr,
++               C: tl.constexpr, BLOCK: tl.constexpr, BACK: tl.constexpr, FUSED: tl.constexpr,
++               RESIDUAL: tl.constexpr):
++    i = tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)
++    k = (i // (S * C)) * C + i % C
++    valid = i < SIZE
++    x = tl.load(X + i, valid, other=0.).to(tl.float32)
++    mean = tl.load(Mean + k, valid, other=0.)
++    inv = tl.load(Inv + k, valid, other=0.)
++    if FUSED:
++        bias = tl.load(Bias + i % C, valid, other=0.).to(tl.float32)
++        x = (x + bias).to(tl.bfloat16).to(tl.float32)
++        normalized = ((x - mean) * inv).to(tl.bfloat16)
++    if BACK:
++        g = tl.load(G + i, valid, other=0.).to(tl.float32)
++        if FUSED:
++            g = tl.where(normalized <= 0, 0., g)
++        gm = tl.load(GA + k, valid, other=0.)
++        proj = tl.load(GB + k, valid, other=0.)
++        y = (g - (x - mean) * proj - gm) * inv
++    else:
++        y = (x - mean) * inv
++        if FUSED:
++            y = tl.where(normalized <= 0, 0., normalized.to(tl.float32))
++    if RESIDUAL:
++        skip = tl.load(Skip + i, valid, other=0.).to(tl.float32)
++        added = (skip + y).to(tl.bfloat16)
++        y = tl.where(added <= 0, 0., added.to(tl.float32))
++    tl.store(Y + i, y, valid)
++
++
++@triton.jit
++def _warp_parts(X, G, Mean, Inv, Bias, Parts, S: tl.constexpr, C: tl.constexpr,
++                FUSED: tl.constexpr, BC: tl.constexpr):
++    # Native batch norm assigns spatial index s to lane s % 512.
++    warp, group, frame = tl.program_id(0), tl.program_id(1), tl.program_id(2)
++    lane = warp * 32 + tl.arange(0, 32)
++    c = group * BC + tl.arange(0, BC)
++    mean = tl.load(Mean + frame * C + c, c < C, 0.)
++    if FUSED:
++        bias = tl.load(Bias + c, c < C, 0.).to(tl.float32)
++        inv = tl.load(Inv + frame * C + c, c < C, 0.)
++    a = tl.full((32, BC), 0, tl.float32)
++    b = tl.full((32, BC), 0, tl.float32)
++    for tile in range(triton.cdiv(S, 512)):
++        s = tile * 512 + lane
++        offset = (frame * S + s[:, None]) * C + c[None, :]
++        valid = (s[:, None] < S) & (c[None, :] < C)
++        x = tl.load(X + offset, valid, other=0.).to(tl.float32)
++        g = tl.load(G + offset, valid, other=0.).to(tl.float32)
++        if FUSED:
++            x = (x + bias[None, :]).to(tl.bfloat16).to(tl.float32)
++            y = ((x - mean[None, :]) * inv[None, :]).to(tl.bfloat16)
++            g = tl.where(y <= 0, 0., g)
++        a += g
++        b += (g * (x - mean[None, :])).to(tl.bfloat16).to(tl.float32)
++    # Store lanes contiguously for the two warp reductions.
++    base = ((frame * C + c[:, None]) * 2) * 512 + lane[None, :]
++    tl.store(Parts + base, tl.trans(a), c[:, None] < C)
++    tl.store(Parts + base + 512, tl.trans(b), c[:, None] < C)
++
++
++@triton.jit
++def _native_sum(Parts, channel, kind: tl.constexpr):
++    lane = tl.arange(0, 512)
++    v = tl.load(Parts + (channel * 2 + kind) * 512 + lane)
++    # Normalization.cuh's Float2 constructor takes BF16 arguments, including
++    # when warp_shfl_down returns a pair of shuffled FP32 accumulators.
++    for i in tl.static_range(5):
++        v += tl.gather(v, lane ^ (16 >> i), 0).to(tl.bfloat16).to(tl.float32)
++    warp = tl.arange(0, 16)
++    v2 = tl.gather(v, warp * 32, 0)
++    for i in tl.static_range(4):
++        v2 += tl.gather(v2, warp ^ (8 >> i), 0).to(tl.bfloat16).to(tl.float32)
++    return tl.sum(tl.where(warp == 0, v2, 0.), 0)
++
++
++@triton.jit
++def _finish_native(Parts, Inv, GM, GB, S: tl.constexpr):
++    channel = tl.program_id(0)
++    inv = tl.load(Inv + channel)
++    tl.store(GM + channel, _native_sum(Parts, channel, 0) * (1. / S))
++    tl.store(GB + channel, _native_sum(Parts, channel, 1) * (1. / S) * inv * inv)
++
++
++def _native_backward_stats(x, grad, mean, inv, bias):
++    n, c, h, w = x.shape
++    parts = x.new_empty((n, c, 2, 512), dtype=torch.float32)
++    gm, proj = torch.empty_like(mean), torch.empty_like(mean)
++    wrap_triton(_warp_parts)[(16, triton.cdiv(c, 16), n)](
++        x, grad, mean, inv, x if bias is None else bias, parts, h * w, c,
++        bias is not None, 16, enable_fp_fusion=False,
++    )
++    wrap_triton(_finish_native)[(n * c,)](parts, inv, gm, proj, h * w)
++    return gm, proj
++
++
++def _stats(x, grad, mean, inv, eps, backward, bias=None):
++    n, c, h, w = x.shape
++    s = h * w
++    spatial_tile = 256
++    blocks = triton.cdiv(s, spatial_tile)
++    parts = x.new_empty((n, blocks, 2, c), dtype=torch.float32)
++    a = x.new_empty((n, c), dtype=torch.float32)
++    b = torch.empty_like(a)
++    wrap_triton(_partials)[(blocks, triton.cdiv(c, 32), n)](
++        x, grad, mean, inv, x if bias is None else bias, parts, s, c, blocks,
++        spatial_tile, 32, backward, bias is not None,
++    )
++    wrap_triton(_combine)[(triton.cdiv(c, 16), n)](
++        parts, inv, a, b, eps, s, c, blocks, spatial_tile,
++        triton.next_power_of_2(blocks), 16, backward,
++    )
++    return a, b
++
++
++def _forward_impl(x, eps, bias=None, residual=None):
++    if (os.getenv("COTRACKER_OPT_NATIVE_NORM_STATS") == "1"
++            and x.shape[1] <= 16 * 65535 and x.shape[0] * x.shape[1] * 1024 < 2**31):
++        from .native_norm_stats import native_stats
++        mean, inv = native_stats(x, eps, bias)
++    else:
++        mean, inv = _stats(x, x, x, x, eps, False, bias)
++    y = torch.empty_like(x)
++    wrap_triton(_transform)[(triton.cdiv(x.numel(), 1024),)](
++        x, x, mean, inv, mean, inv, x if bias is None else bias, x if residual is None else residual, y,
++        x.numel(), x.shape[2] * x.shape[3], x.shape[1], 1024, False, bias is not None, residual is not None,
++    )
++    return y, mean, inv
++
++
++def _backward_impl(x, grad, mean, inv, bias=None, collect_bias=False):
++    grad = grad.contiguous(memory_format=torch.channels_last)
++    if (os.getenv("COTRACKER_OPT_NATIVE_NORM_ADJOINT") == "1"
++            and x.shape[1] <= 16 * 65535 and x.shape[0] * x.shape[1] * 1024 < 2**31):
++        gm, proj = _native_backward_stats(x, grad, mean, inv, bias)
++    else:
++        gm, proj = _stats(x, grad, mean, inv, 0., True, bias)
++    if collect_bias:
++        from .norm_bias_grad import input_and_bias_grad
++        return input_and_bias_grad(x, grad, mean, inv, gm, proj, bias)
++    out = torch.empty_like(x)
++    wrap_triton(_transform)[(triton.cdiv(x.numel(), 1024),)](
++        x, grad, mean, inv, gm, proj, x if bias is None else bias, x, out,
++        x.numel(), x.shape[2] * x.shape[3], x.shape[1], 1024, True, bias is not None, False,
++    )
++    return out
++
++
++@triton_op("cotracker::nhwc_instance_norm", mutates_args={})
++def instance_norm(x: torch.Tensor, eps: float) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
++    return _forward_impl(x, eps)
++
++
++@triton_op("cotracker::nhwc_instance_norm_backward", mutates_args={})
++def _backward_op(x: torch.Tensor, grad: torch.Tensor, mean: torch.Tensor,
++                 inv: torch.Tensor) -> torch.Tensor:
++    return _backward_impl(x, grad, mean, inv)
++
++
++def _setup_context(ctx, inputs, output):
++    x, _ = inputs
++    _, mean, inv = output
++    ctx.mark_non_differentiable(mean, inv)
++    ctx.save_for_backward(x, mean, inv)
++
++
++def _backward(ctx, grad, grad_mean, grad_inv):
++    x, mean, inv = ctx.saved_tensors
++    return _backward_op(x, grad, mean, inv), None
++
++
++instance_norm.register_autograd(_backward, setup_context=_setup_context)
++
++
++@triton_op("cotracker::bias_norm_relu", mutates_args={})
++def bias_norm_relu(x: torch.Tensor, bias: torch.Tensor,
++                   eps: float) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
++    return _forward_impl(x, eps, bias)
++
++
++@triton_op("cotracker::bias_norm_relu_backward", mutates_args={})
++def _fused_backward_op(x: torch.Tensor, grad: torch.Tensor, mean: torch.Tensor,
++                       inv: torch.Tensor, bias: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
++    if os.getenv("COTRACKER_OPT_TILE_NORM_BIAS_GRAD") == "1":
++        return _backward_impl(x, grad, mean, inv, bias, collect_bias=True)
++    dx = _backward_impl(x, grad, mean, inv, bias)
++    return dx, dx.sum(dim=(0, 2, 3))
++
++
++def _setup_fused_context(ctx, inputs, output):
++    x, bias, _ = inputs
++    _, mean, inv = output
++    ctx.mark_non_differentiable(mean, inv)
++    ctx.save_for_backward(x, mean, inv, bias)
++
++
++def _fused_backward(ctx, grad, grad_mean, grad_inv):
++    x, mean, inv, bias = ctx.saved_tensors
++    dx, db = _fused_backward_op(x, grad, mean, inv, bias)
++    return dx, db, None
++
++
++bias_norm_relu.register_autograd(_fused_backward, setup_context=_setup_fused_context)
++
++@triton_op("cotracker::residual_norm_relu", mutates_args={})
++def residual_norm_relu(x: torch.Tensor, bias: torch.Tensor, residual: torch.Tensor,
++                       eps: float) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
++    return _forward_impl(x, eps, bias, residual)
++
++
++def _setup_residual(ctx, inputs, output):
++    x, bias, residual, _ = inputs
++    y, mean, inv = output
++    ctx.mark_non_differentiable(mean, inv)
++    ctx.save_for_backward(x, bias, y, mean, inv)
++
++
++def _residual_backward(ctx, grad, grad_mean, grad_inv):
++    x, bias, y, mean, inv = ctx.saved_tensors
++    dy = torch.ops.aten.threshold_backward.default(grad, y, 0)
++    dx, db = _fused_backward_op(x, dy, mean, inv, bias)
++    return dx, db, dy, None
++
++
++residual_norm_relu.register_autograd(_residual_backward, setup_context=_setup_residual)
+diff --git a/cotracker/models/core/cotracker/norm_bias_grad.py b/cotracker/models/core/cotracker/norm_bias_grad.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..462b5abcbe21e1ae54014e4379d718d485470faa
+--- /dev/null
++++ b/cotracker/models/core/cotracker/norm_bias_grad.py
+@@ -0,0 +1,41 @@
++"""Compute bias-gradient partials while writing the BF16 normalization adjoint."""
++import torch
++import triton
++import triton.language as tl
++from torch.library import wrap_triton
++
++
++@triton.jit
++def _dx_bias(X, G, Mean, Inv, GM, Proj, Bias, DX, Parts, S: tl.constexpr,
++             C: tl.constexpr, TILES: tl.constexpr, BS: tl.constexpr, BC: tl.constexpr):
++    tile, cg, frame = tl.program_id(0), tl.program_id(1), tl.program_id(2)
++    s = tile * BS + tl.arange(0, BS)
++    c = cg * BC + tl.arange(0, BC)
++    ix = (frame * S + s[:, None]) * C + c[None, :]
++    active = (s[:, None] < S) & (c[None, :] < C)
++    row = frame * C + c
++    mean = tl.load(Mean + row, c < C, 0.)
++    inv = tl.load(Inv + row, c < C, 0.)
++    avg = tl.load(GM + row, c < C, 0.)
++    proj = tl.load(Proj + row, c < C, 0.)
++    bias = tl.load(Bias + c, c < C, 0.).to(tl.float32)
++    x = tl.load(X + ix, active, 0.).to(tl.float32)
++    x = (x + bias[None, :]).to(tl.bfloat16).to(tl.float32)
++    centered = x - mean[None, :]
++    y = (centered * inv[None, :]).to(tl.bfloat16)
++    grad = tl.load(G + ix, active, 0.).to(tl.float32)
++    g = tl.where(y <= 0, 0., grad)
++    dx = ((g - centered * proj[None, :] - avg[None, :]) * inv[None, :]).to(tl.bfloat16)
++    tl.store(DX + ix, dx, active)
++    partial = tl.sum(tl.where(active, dx.to(tl.float32), 0.), axis=0)
++    tl.store(Parts + (frame * TILES + tile) * C + c, partial, c < C)
++
++
++def input_and_bias_grad(x, grad, mean, inv, gm, proj, bias):
++    n, c, h, w = x.shape
++    tiles = triton.cdiv(h * w, 64)
++    out = torch.empty_like(x)
++    parts = x.new_empty((n * tiles, c), dtype=torch.float32)
++    wrap_triton(_dx_bias)[(tiles, triton.cdiv(c, 32), n)](
++        x, grad, mean, inv, gm, proj, bias, out, parts, h * w, c, tiles, 64, 32)
++    return out, parts.sum(dim=0).to(bias.dtype)
+diff --git a/cotracker/models/core/cotracker/patch_corr.py b/cotracker/models/core/cotracker/patch_corr.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..49095798bce04ef500d72ceb68d27a3bc9df87ee
+--- /dev/null
++++ b/cotracker/models/core/cotracker/patch_corr.py
+@@ -0,0 +1,441 @@
++"""Local patch correlation with FP32 bilinear sampling and BF16 tensor cores."""
++
++import os
++
++import torch
++import triton
++import triton.language as tl
++from torch.library import triton_op, wrap_triton
++
++
++@triton.jit
++def _pixel(center, delta, SIZE: tl.constexpr):
++    # Reproduce bilinear_sampler's align_corners normalization, including its
++    # separately rounded multiplication and subtraction.
++    p = (center + delta) * (2.0 / max(SIZE - 1, 1)) - 1.0
++    p = ((p + 1.0) * 0.5) * (SIZE - 1)
++    return tl.minimum(tl.maximum(p, 0.0), SIZE - 1)
++
++
++@triton.jit
++def _patch(X, xy, frame, track, n, H: tl.constexpr, W: tl.constexpr,
++           C: tl.constexpr, R: tl.constexpr, rows, channels):
++    center = xy + (frame * n + track) * 2
++    x = _pixel(tl.load(center), rows // R - R // 2, W)
++    y = _pixel(tl.load(center + 1), rows % R - R // 2, H)
++    x0 = x.to(tl.int32)
++    y0 = y.to(tl.int32)
++    fx, fy = x - x0, y - y0
++    lx, ly = (x0 + 1) - x, (y0 + 1) - y
++    offsets = ((frame * H + y0) * W + x0)[:, None] * C + channels[None, :]
++    right = (x0 < W - 1).to(tl.int32)[:, None] * C
++    down = (y0 < H - 1).to(tl.int32)[:, None] * W * C
++    v00 = tl.load(X + offsets)
++    v10 = tl.load(X + offsets + right)
++    v01 = tl.load(X + offsets + down)
++    v11 = tl.load(X + offsets + down + right)
++    w00, w10, w01, w11 = lx * ly, fx * ly, lx * fy, fx * fy
++    value = v00 * w00[:, None]
++    value = tl.fma(v10, w10[:, None], value)
++    value = tl.fma(v01, w01[:, None], value)
++    value = tl.fma(v11, w11[:, None], value)
++    return tl.where(rows[:, None] < R * R, value, 0.).to(tl.bfloat16), offsets, right, down, w00, w10, w01, w11
++
++
++@triton.jit
++def _corr(X, XY, S, O, Cache, T: tl.constexpr, N: tl.constexpr, H: tl.constexpr,
++          W: tl.constexpr, C: tl.constexpr, R: tl.constexpr, P: tl.constexpr, LD: tl.constexpr,
++          SAVE: tl.constexpr, PACKED_IO: tl.constexpr, SPLIT_TAIL: tl.constexpr):
++    track, frame = tl.program_id(0), tl.program_id(1)
++    rows, channels = tl.arange(0, P), tl.arange(0, C)
++    patch, _, _, _, _, _, _, _ = _patch(X, XY, frame, track, N, H, W, C, R, rows, channels)
++    if SAVE:
++        ix = ((frame * N + track) * R * R + rows[:, None]) * C + channels[None, :]
++        tl.store(Cache + ix, patch, rows[:, None] < R * R)
++    support = S + ((frame // T * N + track) * R * R + rows[:, None]) * C + channels[None, :]
++    ref = tl.load(support, rows[:, None] < R * R, other=0.)
++    corr = tl.dot(patch, tl.trans(ref))
++    if SPLIT_TAIL:
++        # Keep the first 48 coefficients on a 16-element aligned row; the
++        # final coefficient of each of the 49 rows goes after that matrix.
++        base = O + (frame * N + track) * LD
++        width = R * R - 1
++        valid = rows < R * R
++        tl.store(base + rows[:, None] * width + rows[None, :], corr,
++                 valid[:, None] & (rows[None, :] < width))
++        tl.store(base + R * R * width + rows[:, None] + 0 * rows[None, :], corr,
++                 valid[:, None] & (rows[None, :] == width))
++        if LD > R ** 4:
++            tail = tl.arange(0, triton.next_power_of_2(LD - R ** 4))
++            tl.store(base + R ** 4 + tail, 0, tail < LD - R ** 4)
++    elif PACKED_IO and LD <= P * P:
++        # The actual output has 49 entries per matrix row. Write a contiguous
++        # vector instead of launching misaligned stores from padded MMA rows.
++        i = tl.arange(0, P * P)
++        src = tl.where(i < R ** 4, (i // (R * R)) * P + i % (R * R), 0)
++        values = tl.gather(corr.reshape((P * P,)), src, 0)
++        tl.store(O + (frame * N + track) * LD + i, tl.where(i < R ** 4, values, 0.), i < LD)
++    else:
++        out = O + (frame * N + track) * LD + rows[:, None] * R * R + rows[None, :]
++        tl.store(out, corr, (rows[:, None] < R * R) & (rows[None, :] < R * R))
++        if LD > R ** 4:
++            tail = tl.arange(0, triton.next_power_of_2(LD - R ** 4))
++            tl.store(O + (frame * N + track) * LD + R ** 4 + tail, 0, tail < LD - R ** 4)
++
++
++@triton.jit
++def _corr_grad(X, XY, S, G, DX, DS, T: tl.constexpr, N: tl.constexpr,
++               H: tl.constexpr, W: tl.constexpr, C: tl.constexpr, R: tl.constexpr,
++               P: tl.constexpr, K: tl.constexpr, LD: tl.constexpr):
++    track, frame = tl.program_id(0), tl.program_id(1)
++    rows = tl.arange(0, P)
++    channels = tl.program_id(2) * K + tl.arange(0, K)
++    valid = rows < R * R
++    patch, offsets, right, down, w00, w10, w01, w11 = _patch(
++        X, XY, frame, track, N, H, W, C, R, rows, channels
++    )
++    idx = ((frame // T * N + track) * R * R + rows[:, None]) * C + channels[None, :]
++    ref = tl.load(S + idx, valid[:, None], other=0.)
++    gidx = (frame * N + track) * LD + rows[:, None] * R * R + rows[None, :]
++    grad = tl.load(G + gidx, valid[:, None] & valid[None, :], other=0.)
++    ds = tl.dot(tl.trans(grad), patch)
++    tl.atomic_add(DS + idx, ds, valid[:, None], sem="relaxed")
++
++    # The einsum backward rounds the patch gradient to its operand dtype
++    # before grid_sample's FP32 interpolation backward.
++    dp = tl.dot(grad, ref).to(tl.bfloat16).to(tl.float32)
++    dst = DX + offsets
++    tl.atomic_add(dst, dp * w00[:, None], (valid & (w00 != 0))[:, None], sem="relaxed")
++    tl.atomic_add(dst + right, dp * w10[:, None], (valid & (w10 != 0))[:, None], sem="relaxed")
++    tl.atomic_add(dst + down, dp * w01[:, None], (valid & (w01 != 0))[:, None], sem="relaxed")
++    tl.atomic_add(dst + down + right, dp * w11[:, None], (valid & (w11 != 0))[:, None], sem="relaxed")
++
++
++@triton.jit
++def _gradient_tiles(X, XY, S, G, DP, DS, T: tl.constexpr, N: tl.constexpr,
++                    H: tl.constexpr, W: tl.constexpr, C: tl.constexpr,
++                    R: tl.constexpr, P: tl.constexpr, LD: tl.constexpr):
++    track, frame = tl.program_id(0), tl.program_id(1)
++    rows, channels = tl.arange(0, P), tl.arange(0, C)
++    valid = rows < R * R
++    patch, _, _, _, _, _, _, _ = _patch(X, XY, frame, track, N, H, W, C, R, rows, channels)
++    sidx = ((frame // T * N + track) * R * R + rows[:, None]) * C + channels[None, :]
++    ref = tl.load(S + sidx, valid[:, None], other=0.)
++    gidx = (frame * N + track) * LD + rows[:, None] * R * R + rows[None, :]
++    grad = tl.load(G + gidx, valid[:, None] & valid[None, :], other=0.)
++    dst = ((frame * N + track) * R * R + rows[:, None]) * C + channels[None, :]
++    tl.store(DP + dst, tl.dot(grad, ref), valid[:, None])
++    tl.store(DS + dst, tl.dot(tl.trans(grad), patch), valid[:, None])
++
++
++@triton.jit
++def _grouped_gradient_tiles(X, XY, S, G, DP, DS, Cache, T: tl.constexpr, N: tl.constexpr,
++                    H: tl.constexpr, W: tl.constexpr, C: tl.constexpr,
++                    R: tl.constexpr, P: tl.constexpr, LD: tl.constexpr,
++                    GROUP: tl.constexpr, BLOCK_C: tl.constexpr, CACHED: tl.constexpr, PACKED_IO: tl.constexpr, SPLIT_TAIL: tl.constexpr):
++    track, group = tl.program_id(0), tl.program_id(1)
++    rows = tl.arange(0, P)
++    channels = tl.program_id(2) * BLOCK_C + tl.arange(0, BLOCK_C)
++    valid = rows < R * R
++    local = rows[:, None] * C + channels[None, :]
++    support_idx = ((group * GROUP // T * N + track) * R * R) * C + local
++    ref = tl.load(S + support_idx, valid[:, None], other=0.)
++    partial = tl.full((P, BLOCK_C), 0., tl.float32)
++    for t in tl.range(GROUP, num_stages=1):
++        frame = group * GROUP + t
++        if CACHED:
++            offset = ((frame * N + track) * R * R) * C + local
++            patch = tl.load(Cache + offset, valid[:, None], other=0.)
++        else:
++            patch, _, _, _, _, _, _, _ = _patch(
++                X, XY, frame, track, N, H, W, C, R, rows, channels
++            )
++        if SPLIT_TAIL:
++            base = G + (frame * N + track) * LD
++            width = R * R - 1
++            grad = tl.load(base + rows[:, None] * width + rows[None, :],
++                           valid[:, None] & (rows[None, :] < width), 0.)
++            tail = tl.load(base + R * R * width + rows, valid, 0.)
++            grad = tl.where(rows[None, :] == width, tail[:, None], grad)
++        elif PACKED_IO:
++            i = tl.arange(0, P * P)
++            flat = tl.load(G + (frame * N + track) * LD + i, i < R ** 4, 0.)
++            src = (i // P) * R * R + i % P
++            remapped = tl.gather(flat, src, 0).reshape((P, P))
++            grad = tl.where(valid[:, None] & valid[None, :], remapped, 0.).to(tl.bfloat16)
++        else:
++            gidx = (frame * N + track) * LD + rows[:, None] * R * R + rows[None, :]
++            grad = tl.load(G + gidx, valid[:, None] & valid[None, :], other=0.)
++        dst = ((frame * N + track) * R * R) * C + local
++        tl.store(DP + dst, tl.dot(grad, ref), valid[:, None])
++        partial += tl.dot(tl.trans(grad), patch)
++    dst = ((group * N + track) * R * R) * C + local
++    tl.store(DS + dst, partial, valid[:, None])
++
++
++@triton.jit
++def _edges(XY, Counts, Cursor, Samples, Weights, N: tl.constexpr, H: tl.constexpr,
++           W: tl.constexpr, R: tl.constexpr, WRITE: tl.constexpr, BLOCK: tl.constexpr):
++    frame = tl.program_id(1)
++    i = tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)
++    valid = i < N * R * R
++    track = i // (R * R)
++    row = i % (R * R)
++    xy = XY + (frame * N + track) * 2
++    x = _pixel(tl.load(xy, valid, 0.), row // R - R // 2, W)
++    y = _pixel(tl.load(xy + 1, valid, 0.), row % R - R // 2, H)
++    x0, y0 = x.to(tl.int32), y.to(tl.int32)
++    for oy in tl.static_range(2):
++        for ox in tl.static_range(2):
++            wx = x - x0 if ox else (x0 + 1) - x
++            wy = y - y0 if oy else (y0 + 1) - y
++            w = wx * wy
++            keep = valid & (w != 0)
++            pixel = (frame * H + y0 + oy) * W + x0 + ox
++            if WRITE:
++                dest = tl.atomic_add(Cursor + pixel, 1, keep, sem="relaxed")
++                tl.store(Samples + dest, frame * N * R * R + i, keep)
++                tl.store(Weights + dest, w, keep)
++            else:
++                tl.atomic_add(Counts + pixel, 1, keep, sem="relaxed")
++
++
++@triton.jit
++def _bin_address(pixel, T: tl.constexpr, AREA: tl.constexpr, SAMPLES: tl.constexpr):
++    if T > 1:
++        frame = pixel // AREA
++        batch = frame // T
++        return batch * AREA + pixel % AREA, (frame - batch) * SAMPLES
++    return pixel, pixel * 0
++
++
++@triton.jit
++def _reduce_pixels(Starts, Samples, Weights, DP, DX, C: tl.constexpr, K: tl.constexpr,
++                   T: tl.constexpr, AREA: tl.constexpr, SAMPLES: tl.constexpr):
++    pixel = tl.program_id(0)
++    row, offset = _bin_address(pixel, T, AREA, SAMPLES)
++    begin = tl.load(Starts + row)
++    end = tl.load(Starts + row + 1)
++    k = tl.arange(0, K)
++    c = tl.arange(0, C)
++    acc = tl.full((K, C), 0, tl.float32)
++    for base in range(begin, end, K):
++        pos = base + k
++        ids = tl.load(Samples + pos, pos < end, other=0)
++        w = tl.load(Weights + pos, pos < end, other=0.)
++        ids += offset
++        grad = tl.load(DP + ids[:, None] * C + c[None, :], (pos < end)[:, None], other=0.)
++        acc += w[:, None] * grad.to(tl.float32)
++    tl.store(DX + pixel * C + c, tl.sum(acc, axis=0))
++
++
++@triton.jit
++def _reduce_sparse_pixels(Starts, Samples, Weights, DP, DX, SIZE: tl.constexpr,
++                          C: tl.constexpr, ROWS: tl.constexpr, K: tl.constexpr,
++                          T: tl.constexpr, AREA: tl.constexpr, SAMPLES: tl.constexpr):
++    # On fine feature maps many rows have only a handful of incoming edges.
++    # Share a block across adjacent pixels, keeping each channel vector contiguous.
++    pixel = tl.program_id(0) * ROWS + tl.arange(0, ROWS)
++    valid = pixel < SIZE
++    row, offset = _bin_address(pixel, T, AREA, SAMPLES)
++    begin = tl.load(Starts + row, valid, other=0)
++    end = tl.load(Starts + row + 1, valid, other=0)
++    k, c = tl.arange(0, K), tl.arange(0, C)
++    acc = tl.full((ROWS, K, C), 0, tl.float32)
++    for j in range(0, tl.max(end - begin, axis=0), K):
++        pos = begin[:, None] + j + k[None, :]
++        active = pos < end[:, None]
++        ids = tl.load(Samples + pos, active, other=0)
++        w = tl.load(Weights + pos, active, other=0.)
++        ids += offset[:, None]
++        grad = tl.load(DP + ids[:, :, None] * C + c[None, None, :], active[:, :, None], other=0.)
++        acc += w[:, :, None] * grad.to(tl.float32)
++    tl.store(DX + pixel[:, None] * C + c[None, :], tl.sum(acc, axis=1), valid[:, None])
++
++
++def _gather_backward(features, coords, support, grad, radius, cache=None, shared=False, split_tail=False):
++    frames, h, w, channels = features.shape
++    batch, tracks = support.shape[:2]
++    r = 2 * radius + 1
++    p = max(16, triton.next_power_of_2(r * r))
++    shape = (batch, frames // batch, tracks, r * r, channels)
++    dp = features.new_empty(shape, dtype=torch.bfloat16)
++    frames_per_sample = frames // batch
++    if os.getenv("COTRACKER_OPT_GROUP_PATCH_GRAD") == "1" and frames_per_sample % 4 == 0:
++        wide = (cache is not None and channels == 128
++                and os.getenv("COTRACKER_OPT_WIDE_PATCH_GRAD") == "1")
++        group = 12 if wide and frames_per_sample % 12 == 0 else 4
++        ds = features.new_empty((batch, frames_per_sample // group, tracks, r * r, channels))
++        block_c = channels if wide else min(channels, 64)
++        wrap_triton(_grouped_gradient_tiles)[(tracks, frames // group, channels // block_c)](
++            features, coords, support, grad.contiguous(), dp, ds,
++            features if cache is None else cache, frames_per_sample,
++            tracks, h, w, channels, r, p, grad.shape[-1], group, block_c, cache is not None,
++            os.getenv("COTRACKER_OPT_PACK_CORR_IO") == "1", split_tail,
++            enable_fp_fusion=False, num_warps=8 if wide else 4, num_stages=1,
++        )
++    else:
++        if split_tail:
++            width = r * r - 1
++            prefix = grad[..., :r*r*width].reshape(-1, r*r, width)
++            last = grad[..., r*r*width:r**4].reshape(-1, r*r, 1)
++            logical = torch.cat((prefix, last), dim=-1).flatten(1)
++            grad = torch.nn.functional.pad(logical, (0, grad.shape[-1] - r**4))
++        ds = features.new_empty(shape)
++        wrap_triton(_gradient_tiles)[(tracks, frames)](
++            features, coords, support, grad.contiguous(), dp, ds, frames // batch,
++            tracks, h, w, channels, r, p, grad.shape[-1], enable_fp_fusion=False, num_warps=8,
++        )
++
++    if (os.getenv("COTRACKER_OPT_PATCH_SPLAT") == "1" and r == 7
++            and min(h, w) > 1 and channels % 32 == 0):
++        from .patch_splat import splat
++        return splat(dp, coords, features, tracks), ds.sum(dim=1).to(support.dtype)
++
++    if (os.getenv("COTRACKER_OPT_FLOOR_BINS") == "1"
++            and tracks * r * r >= 8 * h * w and channels % 64 == 0
++            and features.numel() * 4 < 2**31 - 512
++            and frames * tracks * r * r * 2 < 2**31):
++        from .floor_gather import floor_gather
++        return floor_gather(dp, coords, features, tracks, r), ds.sum(dim=1).to(support.dtype)
++
++    # Build the transpose of the four-neighbour interpolation stencil in CSR.
++    # Only scalar indices contend during construction. Each pixel gradient is
++    # owned by a single reduction, even for heavily overlapping clipped patches.
++    bin_frames = batch if shared else frames
++    edge_coords = coords.view(batch, frames_per_sample, tracks, 2)[:, 0].contiguous() if shared else coords
++    repeat = frames_per_sample if shared else 1
++    counts = coords.new_zeros((bin_frames * h * w + 1,), dtype=torch.int32)
++    edges = bin_frames * tracks * r * r * 4
++    sample_ids = counts.new_empty(edges)
++    weights = features.new_empty(edges)
++    grid = (triton.cdiv(tracks * r * r, 256), bin_frames)
++    wrap_triton(_edges)[grid](edge_coords, counts[1:], counts, sample_ids, weights,
++                              tracks, h, w, r, False, 256, enable_fp_fusion=False)
++    starts = counts.cumsum(0, dtype=torch.int32)
++    cursor = starts.clone()
++    wrap_triton(_edges)[grid](edge_coords, counts, cursor, sample_ids, weights,
++                              tracks, h, w, r, True, 256, enable_fp_fusion=False)
++
++    dx = torch.empty_like(features)
++    pixels = frames * h * w
++    if os.getenv("COTRACKER_OPT_PACK_PIXEL_ROWS") == "1" and edges <= 64 * bin_frames * h * w:
++        rows, k = (16, 4) if edges <= 16 * bin_frames * h * w else (8, 8)
++        wrap_triton(_reduce_sparse_pixels)[(triton.cdiv(pixels, rows),)](
++            starts, sample_ids, weights, dp, dx, pixels, channels, rows, k, repeat, h * w, tracks * r * r,
++        )
++    else:
++        wrap_triton(_reduce_pixels)[(pixels,)](
++            starts, sample_ids, weights, dp, dx, channels, 16, repeat, h * w, tracks * r * r,
++        )
++    return dx, ds.sum(dim=1).to(support.dtype)
++
++
++@triton_op("cotracker::patch_corr", mutates_args={})
++def patch_corr(features: torch.Tensor, coords: torch.Tensor, support: torch.Tensor,
++               radius: int, padding: int) -> torch.Tensor:
++    frames, height, width, channels = features.shape
++    batch, tracks = support.shape[:2]
++    side = 2 * radius + 1
++    out = features.new_empty((frames * tracks, side ** 4 + padding), dtype=torch.bfloat16)
++    wrap_triton(_corr)[(tracks, frames)](
++        features, coords, support, out, out, frames // batch, tracks, height, width,
++        channels, side, max(16, triton.next_power_of_2(side * side)), out.shape[-1], False,
++        os.getenv("COTRACKER_OPT_PACK_CORR_IO") == "1", False, enable_fp_fusion=False,
++    )
++    return out
++
++
++@triton_op("cotracker::patch_corr_backward", mutates_args={})
++def _backward_op(features: torch.Tensor, coords: torch.Tensor, support: torch.Tensor,
++                 grad: torch.Tensor, radius: int) -> tuple[torch.Tensor, torch.Tensor]:
++    if (os.getenv("COTRACKER_OPT_GATHER_PATCH_GRAD") == "1"
++            and grad.shape[0] * (2 * radius + 1)**2 * features.shape[-1] < 2**31):
++        return _gather_backward(features, coords, support, grad, radius)
++    frames, height, width, channels = features.shape
++    batch, tracks = support.shape[:2]
++    side = 2 * radius + 1
++    dx = torch.zeros_like(features)
++    ds = torch.zeros_like(support, dtype=torch.float32)
++    block = min(channels, 64)
++    wrap_triton(_corr_grad)[(tracks, frames, channels // block)](
++        features, coords, support, grad.contiguous(), dx, ds, frames // batch, tracks,
++        height, width, channels, side, max(16, triton.next_power_of_2(side * side)), block, grad.shape[-1],
++        enable_fp_fusion=False,
++    )
++    return dx, ds.to(support.dtype)
++
++
++def _setup_context(ctx, inputs, output):
++    features, coords, support, ctx.radius, _ = inputs
++    ctx.save_for_backward(features, coords, support)
++
++
++def _backward(ctx, grad):
++    dx, ds = _backward_op(*ctx.saved_tensors, grad, ctx.radius)
++    return dx, None, ds, None, None
++
++
++patch_corr.register_autograd(_backward, setup_context=_setup_context)
++
++@triton_op("cotracker::cached_patch_corr", mutates_args={})
++def _cached_corr(features: torch.Tensor, coords: torch.Tensor, support: torch.Tensor,
++                 radius: int, padding: int, shared: bool, split_tail: bool) -> tuple[torch.Tensor, torch.Tensor]:
++    frames, h, w, c = features.shape
++    b, n = support.shape[:2]
++    r = 2 * radius + 1
++    out = support.new_empty((frames * n, r**4 + padding))
++    cache = support.new_empty((frames, n, r*r, c))
++    wrap_triton(_corr)[(n, frames)](
++        features, coords, support, out, cache, frames // b, n, h, w, c, r,
++        max(16, triton.next_power_of_2(r*r)), out.shape[-1], True,
++        os.getenv("COTRACKER_OPT_PACK_CORR_IO") == "1", split_tail, enable_fp_fusion=False,
++    )
++    return out, cache
++
++
++@triton_op("cotracker::cached_patch_backward", mutates_args={})
++def _cached_backward_op(features: torch.Tensor, coords: torch.Tensor, support: torch.Tensor,
++                        cache: torch.Tensor, grad: torch.Tensor,
++                        radius: int, shared: bool, split_tail: bool) -> tuple[torch.Tensor, torch.Tensor]:
++    return _gather_backward(features, coords, support, grad, radius, cache, shared, split_tail)
++
++
++def _setup_cached(ctx, inputs, output):
++    features, coords, support, ctx.radius, _, ctx.shared, ctx.split_tail = inputs
++    _, cache = output
++    ctx.mark_non_differentiable(cache)
++    ctx.set_materialize_grads(False)
++    ctx.save_for_backward(features, coords, support, cache)
++
++
++def _cached_backward(ctx, grad, unused):
++    dx, ds = _cached_backward_op(*ctx.saved_tensors, grad, ctx.radius, ctx.shared, ctx.split_tail)
++    return dx, None, ds, None, None, None, None
++
++
++_cached_corr.register_autograd(_cached_backward, setup_context=_setup_cached)
++
++
++def pack_tail(x, width, padding):
++    matrix = x[..., :width*width].unflatten(-1, (width, width))
++    bulk = matrix[..., :-1].flatten(-2)
++    tail = matrix[..., -1]
++    ordered = torch.cat((bulk, tail), dim=-1)
++    return torch.nn.functional.pad(ordered, (0, padding))
++
++
++def correlate(features, coords, support, radius, padding, split_tail=False):
++    frames, _, _, c = features.shape
++    b, n = support.shape[:2]
++    shared = frames > b and coords.shape[0] == b
++    if shared:
++        coords = coords[:, None].expand(b, frames // b, n, 2).reshape(frames, n, 2).contiguous()
++    if (os.getenv("COTRACKER_OPT_SAVE_PATCH") == "1"
++            and os.getenv("COTRACKER_OPT_GATHER_PATCH_GRAD") == "1"
++            and os.getenv("COTRACKER_OPT_GROUP_PATCH_GRAD") == "1"
++            and torch.is_grad_enabled() and frames // b % 4 == 0
++            and frames * n * (2 * radius + 1)**2 * c < 2**31):
++        return _cached_corr(features, coords, support, radius, padding, shared, split_tail)[0]
++    out = patch_corr(features, coords, support, radius, padding)
++    return pack_tail(out, (2 * radius + 1)**2, padding) if split_tail else out
+diff --git a/cotracker/models/core/cotracker/patch_splat.py b/cotracker/models/core/cotracker/patch_splat.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..6375fe93c3de61bc1f3ee373c25043f3c6539b62
+--- /dev/null
++++ b/cotracker/models/core/cotracker/patch_splat.py
+@@ -0,0 +1,85 @@
++"""Combine a regular patch's interpolation adjoint before scattering to pixels."""
++import torch
++import triton
++import triton.language as tl
++from torch.library import wrap_triton
++
++from .patch_corr import _pixel
++
++
++@triton.jit
++def _fold_edges(cube, start, size: tl.constexpr):
++    # The first axis has eight entries. Fold border padding within this track.
++    u = tl.arange(0, 8)
++    lo = (start + u <= 0)[:, None, None]
++    hi = (start + u >= size - 1)[:, None, None]
++    left = tl.sum(tl.where(lo, cube, 0.), 0)
++    right = tl.sum(tl.where(hi, cube, 0.), 0)
++    return tl.where(lo, tl.where((u == 0)[:, None, None], left[None, :, :], 0.),
++                    tl.where(hi, tl.where((u == 7)[:, None, None], right[None, :, :], 0.), cube))
++
++
++@triton.jit
++def _splat(DP, XY, DX, N: tl.constexpr, H: tl.constexpr, W: tl.constexpr,
++           C: tl.constexpr, BC: tl.constexpr):
++    track, frame = tl.program_id(0), tl.program_id(1)
++    channel = tl.program_id(2) * BC + tl.arange(0, BC)
++    track_frame = frame * N + track
++    row = tl.arange(0, 64)
++    ax, ay = row // 7, row % 7
++    cx = tl.load(XY + track_frame * 2)
++    cy = tl.load(XY + track_frame * 2 + 1)
++    x = _pixel(cx, ax - 3, W)
++    y = _pixel(cy, ay - 3, H)
++    x0, y0 = x.to(tl.int32), y.to(tl.int32)
++    lx, ly = (x0 + 1) - x, (y0 + 1) - y
++    fx, fy = x - x0, y - y0
++    base_x = tl.floor(tl.minimum(tl.maximum(cx, -8.), W + 8.) - 3.).to(tl.int32)
++    base_y = tl.floor(tl.minimum(tl.maximum(cy, -8.), H + 8.) - 3.).to(tl.int32)
++    regular = ((tl.minimum(tl.maximum(base_x + ax, 0), W-1) == x0)
++               & (tl.minimum(tl.maximum(base_y + ay, 0), H-1) == y0))
++    offset = (track_frame * 49 + row[:, None]) * C + channel[None, :]
++    dp = tl.load(DP + offset, (row < 49)[:, None], other=0.).to(tl.float32)
++    if tl.min((regular | (row >= 49)).to(tl.int32), 0):
++        u, v = row // 8, row % 8
++        acc = tl.full((64, BC), 0., tl.float32)
++        for ox in tl.static_range(2):
++            for oy in tl.static_range(2):
++                src_x, src_y = u - ox, v - oy
++                valid = (src_x >= 0) & (src_x < 7) & (src_y >= 0) & (src_y < 7)
++                src = tl.minimum(tl.maximum(src_x * 7 + src_y, 0), 48)
++                idx = tl.broadcast_to(src[:, None], (64, BC))
++                weight = (fx if ox else lx) * (fy if oy else ly)
++                acc += tl.where(valid[:, None], tl.gather(dp * weight[:, None], idx, 0), 0.)
++        ix, iy = base_x + u, base_y + v
++        keep = tl.full((64,), True, tl.int1)
++        cube = acc.reshape((8, 8, BC))
++        if base_x <= 0 or base_x + 7 >= W - 1:
++            cube = _fold_edges(cube, base_x, W)
++            keep &= ((ix > 0) & (ix < W-1)) | ((ix <= 0) & (u == 0)) | ((ix >= W-1) & (u == 7))
++        if base_y <= 0 or base_y + 7 >= H - 1:
++            cube = _fold_edges(cube.permute(1, 0, 2), base_y, H).permute(1, 0, 2)
++            keep &= ((iy > 0) & (iy < H-1)) | ((iy <= 0) & (v == 0)) | ((iy >= H-1) & (v == 7))
++        ix = tl.minimum(tl.maximum(ix, 0), W-1)
++        iy = tl.minimum(tl.maximum(iy, 0), H-1)
++        dest = ((frame * H + iy) * W + ix)[:, None] * C + channel[None, :]
++        tl.atomic_add(DX + dest, cube.reshape((64, BC)), keep[:, None], sem="relaxed")
++    else:
++        # A normalized integer coordinate can land on either side of an integer
++        # after roundoff. Use its actual floor whenever the regular stencil fails.
++        for ox in tl.static_range(2):
++            for oy in tl.static_range(2):
++                weight = (fx if ox else lx) * (fy if oy else ly)
++                dest = ((frame * H + tl.minimum(y0 + oy, H-1)) * W
++                        + tl.minimum(x0 + ox, W-1))[:, None] * C + channel[None, :]
++                tl.atomic_add(DX + dest, dp * weight[:, None],
++                              ((row < 49) & (weight != 0))[:, None], sem="relaxed")
++
++
++def splat(dp, coords, features, tracks):
++    frames, h, w, c = features.shape
++    dx = torch.zeros_like(features)
++    wrap_triton(_splat)[(tracks, frames, c//32)](
++        dp, coords, dx, tracks, h, w, c, 32, enable_fp_fusion=False,
++    )
++    return dx
+diff --git a/cotracker/models/core/cotracker/rect_attention.py b/cotracker/models/core/cotracker/rect_attention.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..64bef4238fd90df3f50ed440042a11b7f2a25e0f
+--- /dev/null
++++ b/cotracker/models/core/cotracker/rect_attention.py
+@@ -0,0 +1,84 @@
++"""Operand adjoints for an unmasked point/virtual-track attention matrix."""
++import torch
++import triton
++import triton.language as tl
++from torch.library import triton_op, wrap_triton
++from .short_attention import _head_ptr, _head_output
++
++
++@triton.jit
++def _query_grad(K, V, G, P, DZ, DQ,
++                KB: tl.constexpr, KH: tl.constexpr, KR: tl.constexpr, KD: tl.constexpr,
++                VB: tl.constexpr, VH: tl.constexpr, VR: tl.constexpr, VD: tl.constexpr,
++                GB: tl.constexpr, GH: tl.constexpr, GR: tl.constexpr, GD: tl.constexpr,
++                H: tl.constexpr, M: tl.constexpr, N: tl.constexpr, D: tl.constexpr,
++                BM: tl.constexpr, BN: tl.constexpr, BD: tl.constexpr, SCALE: tl.constexpr):
++    head = tl.program_id(0)
++    b, h = head // H, head % H
++    m = tl.program_id(1) * BM + tl.arange(0, BM)
++    n, d = tl.arange(0, BN), tl.arange(0, BD)
++    qm = (m[:, None] < M) & (d[None, :] < D)
++    km = (n[:, None] < N) & (d[None, :] < D)
++    mask = (m[:, None] < M) & (n[None, :] < N)
++    k = tl.load(_head_ptr(K,b,h,n,d,KB,KH,KR,KD),km,0.)
++    v = tl.load(_head_ptr(V,b,h,n,d,VB,VH,VR,VD),km,0.)
++    g = tl.load(_head_ptr(G,b,h,m,d,GB,GH,GR,GD),qm,0.)
++    ix = head*M*N + m[:,None]*N + n[None,:]
++    p = tl.load(P+ix,mask,0.)
++    dp = tl.dot(g,tl.trans(v)).to(tl.bfloat16).to(tl.float32)
++    ds = (p * (dp - tl.sum(dp*p,1)[:,None])).to(tl.bfloat16).to(tl.float32)
++    dz = (ds*SCALE).to(tl.bfloat16)
++    tl.store(DZ+ix,dz,mask)
++    out = ((b*M+m[:,None])*H+h)*D+d[None,:]
++    tl.store(DQ+out,tl.dot(dz,k),qm)
++
++
++@triton.jit
++def _context_grad(Q, G, P, DZ, DK, DV,
++                  QB: tl.constexpr, QH: tl.constexpr, QR: tl.constexpr, QD: tl.constexpr,
++                  GB: tl.constexpr, GH: tl.constexpr, GR: tl.constexpr, GD: tl.constexpr,
++                  H: tl.constexpr, M: tl.constexpr, N: tl.constexpr, D: tl.constexpr,
++                  BM: tl.constexpr, BN: tl.constexpr, BD: tl.constexpr):
++    head = tl.program_id(0)
++    b, h = head // H, head % H
++    n = tl.program_id(1)*BN + tl.arange(0, BN)
++    d = tl.arange(0, BD)
++    dk = tl.full((BN,BD),0.,tl.float32)
++    dv = tl.full((BN,BD),0.,tl.float32)
++    for tile in tl.range(triton.cdiv(M,BM), num_stages=1):
++        m = tile*BM + tl.arange(0,BM)
++        qm = (m[:,None] < M) & (d[None,:] < D)
++        mask = (m[:,None] < M) & (n[None,:] < N)
++        ix = head*M*N + m[:,None]*N + n[None,:]
++        q = tl.load(_head_ptr(Q,b,h,m,d,QB,QH,QR,QD),qm,0.)
++        g = tl.load(_head_ptr(G,b,h,m,d,GB,GH,GR,GD),qm,0.)
++        p = tl.load(P+ix,mask,0.).to(tl.bfloat16)
++        dz = tl.load(DZ+ix,mask,0.)
++        dk = tl.dot(tl.trans(dz),q,dk)
++        dv = tl.dot(tl.trans(p),g,dv)
++    out = ((b*N+n[:,None])*H+h)*D+d[None,:]
++    mask = (n[:,None] < N) & (d[None,:] < D)
++    tl.store(DK+out,dk,mask)
++    tl.store(DV+out,dv,mask)
++
++
++@triton_op("cotracker::rect_attention_backward", mutates_args={})
++def rect_backward(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, p: torch.Tensor,
++                  grad: torch.Tensor, scale: float) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
++    if sum((size - 1) * stride for size, stride in zip(grad.shape, grad.stride())) >= 2**31:
++        grad = grad.contiguous()
++    b,h,m,d = q.shape
++    n = k.shape[2]
++    bd, bn = max(16,triton.next_power_of_2(d)), max(16,triton.next_power_of_2(n))
++    bm = 16 if bn > 128 else 64
++    dq,dk,dv = _head_output(q),_head_output(k),_head_output(v)
++    dz = q.new_empty((b,h,m,n))
++    wrap_triton(_query_grad)[(b*h,triton.cdiv(m,bm))](
++        k,v,grad,p,dz,dq,*k.stride(),*v.stride(),*grad.stride(),h,m,n,d,bm,bn,bd,scale,
++        num_stages=1,num_warps=8 if bn>128 else 4,
++    )
++    wrap_triton(_context_grad)[(b*h,triton.cdiv(n,32))](
++        q,grad,p,dz,dk,dv,*q.stride(),*grad.stride(),h,m,n,d,64,32,bd,
++        num_stages=1,num_warps=4,
++    )
++    return dq,dk,dv
+diff --git a/cotracker/models/core/cotracker/resize_concat.py b/cotracker/models/core/cotracker/resize_concat.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..77cdbc06af8b21f4025ca6da7d0c7c25a6038ce4
+--- /dev/null
++++ b/cotracker/models/core/cotracker/resize_concat.py
+@@ -0,0 +1,131 @@
++"""Bilinear feature alignment at the input of the BF16 fusion convolution."""
++import math
++import torch
++import triton
++import triton.language as tl
++from torch.library import triton_op, wrap_triton
++
++
++@triton.jit
++def _resize(X, Y, IH: tl.constexpr, IW: tl.constexpr, C: tl.constexpr, OH: tl.constexpr,
++            OW: tl.constexpr, LD: tl.constexpr, OFFSET: tl.constexpr, ROWS: tl.constexpr,
++            BC: tl.constexpr):
++    frame = tl.program_id(2)
++    p = tl.program_id(0) * ROWS + tl.arange(0, ROWS)
++    c = tl.program_id(1) * BC + tl.arange(0, BC)
++    m = (p[:, None] < OH * OW) & (c[None, :] < C)
++    if (IH == OH) and (IW == OW):
++        y = tl.load(X + (frame * IH * IW + p[:, None]) * C + c[None, :], m, 0.)
++    else:
++        sy = (p // OW).to(tl.float32) * ((IH-1) / (OH-1))
++        sx = (p % OW).to(tl.float32) * ((IW-1) / (OW-1))
++        iy, ix = tl.minimum(sy.to(tl.int32), IH-1), tl.minimum(sx.to(tl.int32), IW-1)
++        fy, fx = sy - iy, sx - ix
++        a = ((frame * IH + iy) * IW + ix)[:, None] * C + c[None, :]
++        row = (iy < IH-1)[:, None] * (IW*C)
++        col = (ix < IW-1)[:, None] * C
++        v00 = tl.load(X + a, m, 0.).to(tl.float32)
++        v01 = tl.load(X + a + col, m, 0.).to(tl.float32)
++        v10 = tl.load(X + a + row, m, 0.).to(tl.float32)
++        v11 = tl.load(X + a + row + col, m, 0.).to(tl.float32)
++        hi = tl.fma((1-fx)[:, None], v00, fx[:, None]*v01)
++        lo = tl.fma((1-fx)[:, None], v10, fx[:, None]*v11)
++        y = tl.fma((1-fy)[:, None], hi, fy[:, None]*lo)
++    tl.store(Y + (frame * OH * OW + p[:, None]) * LD + OFFSET + c[None, :], y, m)
++
++
++@triton.jit
++def _weight(o, i, I: tl.constexpr, O: tl.constexpr):
++    s = o.to(tl.float32) * ((I-1)/(O-1))
++    first = tl.minimum(s.to(tl.int32), I-1)
++    f = s - first
++    return tl.where(first == i, 1-f, 0.) + tl.where(tl.minimum(first+1,I-1) == i, f, 0.)
++
++
++@triton.jit
++def _down_grad(G, DX, IH: tl.constexpr, IW: tl.constexpr, C: tl.constexpr, OH: tl.constexpr,
++               OW: tl.constexpr, LD: tl.constexpr, OFFSET: tl.constexpr, ROWS: tl.constexpr,
++               BC: tl.constexpr):
++    frame = tl.program_id(2)
++    p = tl.program_id(0) * ROWS + tl.arange(0, ROWS)
++    c = tl.program_id(1) * BC + tl.arange(0, BC)
++    m = (p[:, None] < IH * IW) & (c[None, :] < C)
++    if (IH == OH) and (IW == OW):
++        v = tl.load(G + (frame * OH * OW + p[:, None]) * LD + OFFSET + c[None, :], m, 0.)
++    else:
++        iy, ix = p // IW, p % IW
++        oy = tl.minimum(OH-1, (iy * ((OH-1)/(IH-1)) + .5).to(tl.int32))
++        ox = tl.minimum(OW-1, (ix * ((OW-1)/(IW-1)) + .5).to(tl.int32))
++        w = _weight(oy, iy, IH, OH) * _weight(ox, ix, IW, OW)
++        gp = ((frame*OH+oy)*OW+ox)[:, None] * LD + OFFSET + c[None, :]
++        v = tl.load(G + gp, m, 0.).to(tl.float32) * w[:, None]
++    tl.store(DX + (frame*IH*IW+p[:, None])*C + c[None, :], v, m)
++
++
++@triton.jit
++def _gather_grad(G, DX, IH: tl.constexpr, IW: tl.constexpr, C: tl.constexpr, OH: tl.constexpr,
++                 OW: tl.constexpr, LD: tl.constexpr, OFFSET: tl.constexpr,
++                 KY: tl.constexpr, KX: tl.constexpr, BC: tl.constexpr):
++    frame, p = tl.program_id(2), tl.program_id(0)
++    c = tl.program_id(1) * BC + tl.arange(0, BC)
++    tap = tl.arange(0, KY*KX)
++    iy, ix = p // IW, p % IW
++    # Include a spare neighbor on each side of the inverse support bounds.
++    y0 = tl.floor((iy-1) * ((OH-1)/(IH-1))).to(tl.int32)-1
++    x0 = tl.floor((ix-1) * ((OW-1)/(IW-1))).to(tl.int32)-1
++    oy, ox = y0 + tap // KX, x0 + tap % KX
++    weight = _weight(oy, iy, IH, OH) * _weight(ox, ix, IW, OW)
++    valid = (oy >= 0) & (oy < OH) & (ox >= 0) & (ox < OW) & (weight != 0)
++    gp = ((frame*OH + oy)*OW + ox)[:, None]*LD + OFFSET + c[None, :]
++    v = tl.load(G + gp, valid[:, None] & (c[None, :] < C), 0.).to(tl.float32)
++    tl.store(DX + (frame*IH*IW+p)*C + c, tl.sum(v * weight[:, None], 0), c<C)
++
++
++@triton_op("cotracker::resize_concat", mutates_args={})
++def resize_concat(a: torch.Tensor, b: torch.Tensor, c: torch.Tensor, d: torch.Tensor,
++                  height: int, width: int) -> torch.Tensor:
++    xs = (a,b,c,d)
++    frames = a.shape[0]
++    ld = sum(x.shape[-1] for x in xs)
++    y = a.new_empty((frames,height,width,ld))
++    offset = 0
++    for x in xs:
++        _, ih, iw, channels = x.shape
++        wrap_triton(_resize)[(triton.cdiv(height*width,32),triton.cdiv(channels,64),frames)](
++            x,y,ih,iw,channels,height,width,ld,offset,32,64,enable_fp_fusion=False,
++        )
++        offset += channels
++    return y
++
++
++@triton_op("cotracker::resize_input_grad", mutates_args={})
++def _grad(g: torch.Tensor, ih: int, iw: int, channels: int, offset: int) -> torch.Tensor:
++    frames, oh, ow, ld = g.shape
++    dx = g.new_empty((frames, ih, iw, channels))
++    if (ih == oh and iw == ow) or (ih-1 >= 2*(oh-1) and iw-1 >= 2*(ow-1)):
++        wrap_triton(_down_grad)[(triton.cdiv(ih*iw,32),triton.cdiv(channels,64),frames)](
++            g,dx,ih,iw,channels,oh,ow,ld,offset,32,64,enable_fp_fusion=False,
++        )
++    else:
++        ky = triton.next_power_of_2(math.ceil(2*(oh-1)/(ih-1))+4)
++        kx = triton.next_power_of_2(math.ceil(2*(ow-1)/(iw-1))+4)
++        wrap_triton(_gather_grad)[(ih*iw,triton.cdiv(channels,32),frames)](
++            g,dx,ih,iw,channels,oh,ow,ld,offset,ky,kx,32,enable_fp_fusion=False,
++        )
++    return dx
++
++
++def _setup(ctx, inputs, output):
++    ctx.shapes = [x.shape[1:] for x in inputs[:4]]
++
++
++def _backward(ctx, g):
++    g = g.contiguous()
++    offset, grads = 0, []
++    for h,w,c in ctx.shapes:
++        grads.append(_grad(g,h,w,c,offset))
++        offset += c
++    return *grads, None, None
++
++
++resize_concat.register_autograd(_backward, setup_context=_setup)
+diff --git a/cotracker/models/core/cotracker/short_attention.py b/cotracker/models/core/cotracker/short_attention.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..6039c2e1bbd7971e4f0e3ca3c4ee60b043d24dc9
+--- /dev/null
++++ b/cotracker/models/core/cotracker/short_attention.py
+@@ -0,0 +1,127 @@
++"""Unmasked BF16 attention when the complete score matrix fits in one CTA."""
++import torch
++import triton
++import triton.language as tl
++from torch.library import triton_op, wrap_triton
++
++
++@triton.jit
++def _head_ptr(X, b, h, row, d, BS: tl.constexpr, HS: tl.constexpr, RS: tl.constexpr, DS: tl.constexpr):
++    return X + b * BS + h * HS + row[:, None] * RS + d[None, :] * DS
++
++
++@triton.jit
++def _attention(Q, K, V, Y, P,
++             QS0: tl.constexpr, QS1: tl.constexpr, QS2: tl.constexpr, QS3: tl.constexpr,
++             KS0: tl.constexpr, KS1: tl.constexpr, KS2: tl.constexpr, KS3: tl.constexpr,
++             VS0: tl.constexpr, VS1: tl.constexpr, VS2: tl.constexpr, VS3: tl.constexpr,
++             OS0: tl.constexpr, OS1: tl.constexpr, OS2: tl.constexpr, OS3: tl.constexpr,
++             H: tl.constexpr, M: tl.constexpr, N: tl.constexpr, D: tl.constexpr,
++             BM: tl.constexpr, BN: tl.constexpr, BD: tl.constexpr, SCALE: tl.constexpr):
++    head = tl.program_id(0)
++    b, h = head // H, head % H
++    m = tl.program_id(1) * BM + tl.arange(0, BM)
++    n, d = tl.arange(0, BN), tl.arange(0, BD)
++    qm = (m[:, None] < M) & (d[None, :] < D)
++    km = (n[:, None] < N) & (d[None, :] < D)
++    q = tl.load(_head_ptr(Q, b, h, m, d, QS0, QS1, QS2, QS3), qm, 0.)
++    k = tl.load(_head_ptr(K, b, h, n, d, KS0, KS1, KS2, KS3), km, 0.)
++    v = tl.load(_head_ptr(V, b, h, n, d, VS0, VS1, VS2, VS3), km, 0.)
++    score = tl.dot(q, tl.trans(k)).to(tl.bfloat16).to(tl.float32)
++    score = (score * SCALE).to(tl.bfloat16).to(tl.float32)
++    score = tl.where(n[None, :] < N, score, -float("inf"))
++    exp = tl.exp(score - tl.max(score, 1)[:, None])
++    p = exp / tl.sum(exp, 1)[:, None]
++    tl.store(P + head * M * N + m[:, None] * N + n[None, :], p,
++             (m[:, None] < M) & (n[None, :] < N))
++    y = tl.dot(p.to(tl.bfloat16), v)
++    tl.store(_head_ptr(Y, b, h, m, d, OS0, OS1, OS2, OS3), y, qm)
++
++
++@triton.jit
++def _adjoint(Q, K, V, P, G, DQ, DK, DV,
++             QS0: tl.constexpr, QS1: tl.constexpr, QS2: tl.constexpr, QS3: tl.constexpr,
++             KS0: tl.constexpr, KS1: tl.constexpr, KS2: tl.constexpr, KS3: tl.constexpr,
++             VS0: tl.constexpr, VS1: tl.constexpr, VS2: tl.constexpr, VS3: tl.constexpr,
++             GS0: tl.constexpr, GS1: tl.constexpr, GS2: tl.constexpr, GS3: tl.constexpr,
++             DQS0: tl.constexpr, DQS1: tl.constexpr, DQS2: tl.constexpr, DQS3: tl.constexpr,
++             DKS0: tl.constexpr, DKS1: tl.constexpr, DKS2: tl.constexpr, DKS3: tl.constexpr,
++             DVS0: tl.constexpr, DVS1: tl.constexpr, DVS2: tl.constexpr, DVS3: tl.constexpr,
++             H: tl.constexpr, M: tl.constexpr, N: tl.constexpr, D: tl.constexpr,
++             BM: tl.constexpr, BN: tl.constexpr, BD: tl.constexpr, SCALE: tl.constexpr):
++    head = tl.program_id(0)
++    b, h = head // H, head % H
++    m, n, d = tl.arange(0, BM), tl.arange(0, BN), tl.arange(0, BD)
++    qm = (m[:, None] < M) & (d[None, :] < D)
++    km = (n[:, None] < N) & (d[None, :] < D)
++    q = tl.load(_head_ptr(Q, b, h, m, d, QS0, QS1, QS2, QS3), qm, 0.)
++    k = tl.load(_head_ptr(K, b, h, n, d, KS0, KS1, KS2, KS3), km, 0.)
++    v = tl.load(_head_ptr(V, b, h, n, d, VS0, VS1, VS2, VS3), km, 0.)
++    g = tl.load(_head_ptr(G, b, h, m, d, GS0, GS1, GS2, GS3), qm, 0.)
++    p = tl.load(P + head * M * N + m[:, None] * N + n[None, :],
++                (m[:, None] < M) & (n[None, :] < N), 0.)
++    dv = tl.dot(tl.trans(p.to(tl.bfloat16)), g)
++    tl.store(_head_ptr(DV, b, h, n, d, DVS0, DVS1, DVS2, DVS3), dv, km)
++    dp = tl.dot(g, tl.trans(v)).to(tl.bfloat16).to(tl.float32)
++    ds = (p * (dp - tl.sum(dp * p, 1)[:, None])).to(tl.bfloat16).to(tl.float32)
++    dz = (ds * SCALE).to(tl.bfloat16)
++    tl.store(_head_ptr(DQ, b, h, m, d, DQS0, DQS1, DQS2, DQS3), tl.dot(dz, k), qm)
++    tl.store(_head_ptr(DK, b, h, n, d, DKS0, DKS1, DKS2, DKS3), tl.dot(tl.trans(dz), q), km)
++
++
++def _dims(q, k, scale):
++    _, h, m, d = q.shape
++    n = k.shape[2]
++    return (h, m, n, d, max(16, triton.next_power_of_2(m)),
++            max(16, triton.next_power_of_2(n)), max(16, triton.next_power_of_2(d)), scale)
++
++
++def _head_output(x):
++    return torch.empty_like(x.transpose(1, 2), memory_format=torch.contiguous_format).transpose(1, 2)
++
++
++@triton_op("cotracker::short_attention", mutates_args={})
++def attention(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor,
++              scale: float) -> tuple[torch.Tensor, torch.Tensor]:
++    b, h, m, _ = q.shape
++    y = _head_output(q)
++    p = q.new_empty((b, h, m, k.shape[2]), dtype=torch.float32)
++    _, _, n, d, bm, bn, bd, _ = _dims(q, k, scale)
++    bm = min(bm, 16 if bn > 128 else 64)
++    wrap_triton(_attention)[(b*h, triton.cdiv(m, bm))](
++        q, k, v, y, p, *q.stride(), *k.stride(), *v.stride(), *y.stride(),
++        h, m, n, d, bm, bn, bd, scale, num_stages=1, num_warps=8 if bn > 128 else 4,
++    )
++    return y, p
++
++
++@triton_op("cotracker::short_attention_backward", mutates_args={})
++def _backward_op(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, p: torch.Tensor,
++                 grad: torch.Tensor, scale: float) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
++    if grad.stride(-1) != 1 or not grad.is_contiguous():
++        grad = grad.transpose(1, 2).contiguous().transpose(1, 2)
++    dq, dk, dv = _head_output(q), _head_output(k), _head_output(v)
++    wrap_triton(_adjoint)[(q.shape[0]*q.shape[1],)](
++        q, k, v, p, grad, dq, dk, dv, *q.stride(), *k.stride(), *v.stride(), *grad.stride(),
++        *dq.stride(), *dk.stride(), *dv.stride(), *_dims(q, k, scale), num_stages=1,
++    )
++    return dq, dk, dv
++
++
++def _setup(ctx, inputs, output):
++    q, k, v, ctx.scale = inputs
++    _, p = output
++    ctx.mark_non_differentiable(p)
++    ctx.set_materialize_grads(False)
++    ctx.save_for_backward(q, k, v, p)
++
++
++def _backward(ctx, grad, unused):
++    q, k, v, p = ctx.saved_tensors
++    if max(q.shape[2], k.shape[2]) > 64:
++        from .rect_attention import rect_backward
++        return (*rect_backward(q, k, v, p, grad, ctx.scale), None)
++    return (*_backward_op(q, k, v, p, grad, ctx.scale), None)
++
++
++attention.register_autograd(_backward, setup_context=_setup)
+diff --git a/cotracker/models/core/cotracker/support_sample.py b/cotracker/models/core/cotracker/support_sample.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..7db73004519794fc18683fcef26375ae727455ee
+--- /dev/null
++++ b/cotracker/models/core/cotracker/support_sample.py
+@@ -0,0 +1,82 @@
++"""Trilinear border sampling of track supports from channel-last feature maps."""
++import torch
++import triton
++import triton.language as tl
++from torch.library import triton_op, wrap_triton
++
++from .patch_corr import _pixel
++
++
++@triton.jit
++def _sample(X, XY, Frames, G, Out, T: tl.constexpr, H: tl.constexpr, W: tl.constexpr,
++            N: tl.constexpr, C: tl.constexpr, R: tl.constexpr, P: tl.constexpr,
++            BACK: tl.constexpr):
++    track, batch = tl.program_id(0), tl.program_id(1)
++    rows, channels = tl.arange(0, P), tl.arange(0, C)
++    query = batch * N + track
++    x = _pixel(tl.load(XY + query * 2), rows // R - R // 2, W)
++    y = _pixel(tl.load(XY + query * 2 + 1), rows % R - R // 2, H)
++    z = _pixel(tl.load(Frames + query).to(tl.float32), 0, T)
++    x0, y0, z0 = x.to(tl.int32), y.to(tl.int32), z.to(tl.int32)
++    base = ((query * R * R + rows[:, None]) * C + channels[None, :])
++    valid = rows < R * R
++    if BACK:
++        g = tl.load(G + base, valid[:, None], other=0.)
++    else:
++        acc = tl.full((P, C), 0., tl.float32)
++    for dz in tl.static_range(2):
++        wz = z - z0 if dz else (z0 + 1) - z
++        frame = batch * T + tl.minimum(z0 + dz, T - 1)
++        for dy in tl.static_range(2):
++            wy = y - y0 if dy else (y0 + 1) - y
++            iy = tl.minimum(y0 + dy, H - 1)
++            for dx in tl.static_range(2):
++                wx = x - x0 if dx else (x0 + 1) - x
++                ix = tl.minimum(x0 + dx, W - 1)
++                offset = (((frame * H + iy) * W + ix)[:, None] * C + channels[None, :])
++                weight = wx * wy * wz
++                if BACK:
++                    tl.atomic_add(Out + offset, weight[:, None] * g,
++                                  (valid & (weight != 0))[:, None], sem="relaxed")
++                else:
++                    value = tl.load(X + offset, valid[:, None], other=0.)
++                    acc = tl.fma(weight[:, None], value, acc)
++    if not BACK:
++        tl.store(Out + base, acc, valid[:, None])
++
++
++@triton_op("cotracker::sample_track_support", mutates_args={})
++def sample_support(x: torch.Tensor, frames: torch.Tensor, coords: torch.Tensor,
++                   time: int, radius: int) -> torch.Tensor:
++    b, n = frames.shape
++    _, h, w, c = x.shape
++    r = 2 * radius + 1
++    result = x.new_empty((b, n, r*r, c))
++    wrap_triton(_sample)[(n, b)](x, coords, frames, x, result, time, h, w, n, c, r,
++                                triton.next_power_of_2(r*r), False, enable_fp_fusion=False)
++    return result
++
++
++@triton_op("cotracker::sample_track_support_backward", mutates_args={})
++def _backward_op(grad: torch.Tensor, frames: torch.Tensor, coords: torch.Tensor,
++                 time: int, height: int, width: int, radius: int) -> torch.Tensor:
++    b, n, _, c = grad.shape
++    r = 2 * radius + 1
++    dx = grad.new_zeros((b*time, height, width, c))
++    wrap_triton(_sample)[(n, b)](dx, coords, frames, grad.contiguous(), dx, time, height,
++                                width, n, c, r, triton.next_power_of_2(r*r), True,
++                                enable_fp_fusion=False)
++    return dx
++
++
++def _setup(ctx, inputs, output):
++    x, frames, coords, time, radius = inputs
++    ctx.save_for_backward(frames, coords)
++    ctx.dims = (time, x.shape[1], x.shape[2], radius)
++
++
++def _backward(ctx, grad):
++    return _backward_op(grad, *ctx.saved_tensors, *ctx.dims), None, None, None, None
++
++
++sample_support.register_autograd(_backward, setup_context=_setup)
+diff --git a/train_on_kubric.py b/train_on_kubric.py
+index e293cb26b28ee2eb8ace0c9a59b0170425292c19..1b4f9e187c59ce1ea36b89f9dd1b2a05475799a0 100644
+--- a/train_on_kubric.py
++++ b/train_on_kubric.py
+@@ -76,6 +76,21 @@ def fetch_optimizer(args, model):
+     return optimizer, scheduler
+ 
+ 
++def _sample_visible_queries(visibility, trajectories):
++    visible = visibility[0] != 0
++    counts = visible.sum(dim=0).tolist()
++    if not all(counts):
++        return None
++
++    # Keep the upstream CPU generator, bounds and order of draws.
++    ranks = torch.cat([torch.randint(count, (1,)) for count in counts])
++    reached = visible.cumsum(dim=0) > ranks.to(visible.device)
++    frames = reached.long().argmax(dim=0)
++    tracks = torch.arange(frames.numel(), device=frames.device)
++    points = trajectories[0, frames, tracks]
++    return torch.cat((frames[:, None].to(points.dtype), points), dim=-1)[None]
++
++
+ def forward_batch(batch, model, args):
+     video = batch.video
+     trajs_g = batch.trajectory
+@@ -91,25 +106,29 @@ def forward_batch(batch, model, args):
+ 
+     if args.query_sampling_method == "random":
+         assert B == 1
+-        true_indices = torch.nonzero(vis_g[0])
+-        # Group the indices by the first column (N)
+-        grouped_indices = true_indices[:, 1].unique()
+-        # Initialize an empty tensor to hold the sampled points
+-        sampled_points = torch.empty((B, N, D))
+-        indices = torch.empty((B, N, 1))
+-        # For each unique N
+-        for n in grouped_indices:
+-            # Get the T indices where visibilities[0, :, n] is True
+-            t_indices = true_indices[true_indices[:, 1] == n, 0]
+-
+-            # Select a random index from t_indices
+-            random_index = t_indices[torch.randint(0, len(t_indices), (1,))]
+-
+-            # Use this random index to sample a point from the trajectories tensor
+-            sampled_points[0, n] = trajs_g[0, random_index, n]
+-            indices[0, n] = random_index.float()
+-        # model.window_len = vis_g.shape[1]
+-        queries = torch.cat([indices, sampled_points], dim=2)
++        queries = None
++        if os.getenv("COTRACKER_OPT_BATCH_QUERIES") == "1":
++            queries = _sample_visible_queries(vis_g, trajs_g)
++        if queries is None:
++            true_indices = torch.nonzero(vis_g[0])
++            # Group the indices by the first column (N)
++            grouped_indices = true_indices[:, 1].unique()
++            # Initialize an empty tensor to hold the sampled points
++            sampled_points = torch.empty((B, N, D))
++            indices = torch.empty((B, N, 1))
++            # For each unique N
++            for n in grouped_indices:
++                # Get the T indices where visibilities[0, :, n] is True
++                t_indices = true_indices[true_indices[:, 1] == n, 0]
++
++                # Select a random index from t_indices
++                random_index = t_indices[torch.randint(0, len(t_indices), (1,))]
++
++                # Use this random index to sample a point from the trajectories tensor
++                sampled_points[0, n] = trajs_g[0, random_index, n]
++                indices[0, n] = random_index.float()
++            # model.window_len = vis_g.shape[1]
++            queries = torch.cat([indices, sampled_points], dim=2)
+     else:
+         # We want to make sure that during training the model sees visible points
+         # that it does not need to track just yet: they are visible but queried from a later frame

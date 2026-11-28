@@ -1,0 +1,37 @@
+{
+  "seed": 42,
+  "unit": "frozen reference seed-to-seed sigma",
+  "frozen_verdict": "different",
+  "endpoints": {
+    "total_loss": {
+      "nominal_vs_frozen_sigma": -2.1838541396580782e-05,
+      "lr_control_vs_frozen_sigma": 0.0005998947551654665,
+      "lr_control_minus_nominal_sigma": 0.0006217332965620473
+    },
+    "coord_vis_loss": {
+      "nominal_vs_frozen_sigma": 1.8520654875293912e-06,
+      "lr_control_vs_frozen_sigma": -0.00010335086652379921,
+      "lr_control_minus_nominal_sigma": -0.0001052029320113286
+    },
+    "vis_loss": {
+      "nominal_vs_frozen_sigma": -4.864343667150834e-05,
+      "lr_control_vs_frozen_sigma": -0.0019476484590152858,
+      "lr_control_minus_nominal_sigma": -0.0018990050223437775
+    },
+    "conf_loss": {
+      "nominal_vs_frozen_sigma": -0.0006923714446850198,
+      "lr_control_vs_frozen_sigma": 0.02420327754741093,
+      "lr_control_minus_nominal_sigma": 0.02489564899209595
+    },
+    "step_delta_top1_fnet": {
+      "nominal_vs_frozen_sigma": -0.5266505400676379,
+      "lr_control_vs_frozen_sigma": 3.3145876267522625,
+      "lr_control_minus_nominal_sigma": 3.8412381668199003
+    },
+    "step_delta_top1_updateformer": {
+      "nominal_vs_frozen_sigma": 0.00016234634986931124,
+      "lr_control_vs_frozen_sigma": 0.8260328555427512,
+      "lr_control_minus_nominal_sigma": 0.8258705091928819
+    }
+  }
+}

@@ -1,0 +1,419 @@
+{
+ "status": "PASS",
+ "final": true,
+ "n1": false,
+ "tree": "/root/gpufree-data/work/cotracker-r47-verification/ws/targets/candidate-r47",
+ "config": "configs/r47_native_split_tail.json",
+ "environment": {
+  "COTRACKER_OPT_BATCH_QUERIES": "1",
+  "COTRACKER_OPT_PATCH_CORR": "1",
+  "COTRACKER_OPT_GATHER_PATCH_GRAD": "1",
+  "COTRACKER_OPT_SDPA": "1",
+  "COTRACKER_OPT_NHWC_ENCODER": "1",
+  "COTRACKER_OPT_ALIGN_CORR_MLP": "1",
+  "COTRACKER_OPT_PACK_PIXEL_ROWS": "1",
+  "COTRACKER_OPT_GROUP_PATCH_GRAD": "1",
+  "COTRACKER_OPT_COMPILE_UPDATEFORMER": "1",
+  "COTRACKER_OPT_FUSE_ENCODER_ACT": "1",
+  "COTRACKER_OPT_NATIVE_NORM_ADJOINT": "1",
+  "COTRACKER_OPT_DIRECT_SUPPORT": "1",
+  "COTRACKER_OPT_SAVE_PATCH": "1",
+  "COTRACKER_OPT_SHORT_ATTENTION": "1",
+  "COTRACKER_OPT_FUSE_FEATURE_PYRAMID": "1",
+  "COTRACKER_OPT_RESIZE_CONCAT": "1",
+  "COTRACKER_OPT_RECT_ATTENTION": "1",
+  "COTRACKER_OPT_COMPILE_UPDATE_INPUT": "1",
+  "COTRACKER_OPT_PRESERVE_UPDATE_CASTS": "1",
+  "COTRACKER_OPT_FUSE_RESIDUAL": "1",
+  "COTRACKER_OPT_TILE_NORM_BIAS_GRAD": "1",
+  "COTRACKER_OPT_SHARED_PATCH_EDGES": "1",
+  "COTRACKER_OPT_GRAPH_UPDATEFORMER": "1",
+  "COTRACKER_OPT_NATIVE_NORM_STATS": "1",
+  "COTRACKER_OPT_NATIVE_STEM_CONV": "1",
+  "COTRACKER_OPT_SPLIT_CORR_TAIL": "1"
+ },
+ "correctness": {
+  "stage": "statistical",
+  "measured_tier": "N1",
+  "numerics": {
+   "status": "INCORRECT",
+   "measured_tier": "N1",
+   "report": "/root/gpufree-data/work/cotracker-r47-verification/ws/runs/clawo-final/1128_175831/compare.json",
+   "errors": 0,
+   "exact_failures": [],
+   "bitwise": false,
+   "summary": {
+    "thresholds_sha256": "00547f774824b32c78bafc0445f2d66831198e5f8deb3f6fa7b1c52e70741390",
+    "errors": 0,
+    "exact_failures": 0,
+    "violations": 928,
+    "arbitration": 0,
+    "unresolved": 928,
+    "excluded": 0,
+    "dtype_changes": 0,
+    "precision_mode_changes": 0,
+    "checked": 1886,
+    "bitwise_identical": 376,
+    "closest": 10,
+    "traced_only_cases": 0,
+    "bitwise_trusted": true
+   }
+  },
+  "trajectory": {
+   "seeds": [
+    42
+   ],
+   "sigma_k": 3.0,
+   "endpoints": {
+    "total_loss": {
+     "state": "within",
+     "mean": -5.319714546203613e-06,
+     "sigma_seed": 0.26883926924236784,
+     "bound": 0.8065178077271036,
+     "mean_in_sigma": -1.9787713905023702e-05,
+     "diffs": [
+      -5.319714546203613e-06
+     ]
+    },
+    "coord_vis_loss": {
+     "state": "within",
+     "mean": 6.817281246185303e-07,
+     "sigma_seed": 0.2655080625971489,
+     "bound": 0.7965241877914466,
+     "mean_in_sigma": 2.567636244074838e-06,
+     "diffs": [
+      6.817281246185303e-07
+     ]
+    },
+    "vis_loss": {
+     "state": "within",
+     "mean": 7.208436727523804e-07,
+     "sigma_seed": 0.010721706307608549,
+     "bound": 0.03216511892282565,
+     "mean_in_sigma": 6.723217854240617e-05,
+     "diffs": [
+      7.208436727523804e-07
+     ]
+    },
+    "conf_loss": {
+     "state": "within",
+     "mean": -6.92903995513916e-06,
+     "sigma_seed": 0.008522679376888727,
+     "bound": 0.02556803813066618,
+     "mean_in_sigma": -0.0008130119236831672,
+     "diffs": [
+      -6.92903995513916e-06
+     ]
+    },
+    "step_delta_top1_fnet": {
+     "state": "within",
+     "mean": 9.11432959004408e-08,
+     "sigma_seed": 7.913197473373374e-08,
+     "bound": 2.3739592420120122e-07,
+     "mean_in_sigma": 1.151788467394163,
+     "diffs": [
+      9.11432959004408e-08
+     ]
+    },
+    "step_delta_top1_updateformer": {
+     "state": "within",
+     "mean": 1.61153137197761e-10,
+     "sigma_seed": 4.0918639915327123e-07,
+     "bound": 1.2275591974598138e-06,
+     "mean_in_sigma": 0.0003938379612109174,
+     "diffs": [
+      1.61153137197761e-10
+     ]
+    }
+   },
+   "verdict": "equivalent",
+   "report": "/root/gpufree-data/work/cotracker-r47-verification/ws/runs/clawo-final/1128_175831/traj_report_1.json"
+  },
+  "passed": true,
+  "verdict": "equivalent"
+ },
+ "performance": {
+  "mode": "final_bab",
+  "reference_s_per_iteration": 0.8712,
+  "candidate_s_per_iteration": 0.2805,
+  "speedup": 3.1058,
+  "reference_spread": 0.001,
+  "frozen_reference_s_per_iteration": 0.8736,
+  "runs": {
+   "ref_a": {
+    "status": "ok",
+    "problems": [],
+    "window_s": [
+     13.069,
+     13.053
+    ],
+    "total_s": 26.123,
+    "iterations_timed": 30,
+    "s_per_iteration": 0.8708,
+    "peak_memory_allocated_gib": 35.46,
+    "peak_memory_reserved_gib": 38.5,
+    "startup_to_first_iteration_s": 28.0,
+    "process_wall_s": 67.3,
+    "math_flags_at_end": {
+     "matmul_tf32": false,
+     "cudnn_tf32": true,
+     "cudnn_benchmark": false,
+     "cudnn_deterministic": false,
+     "deterministic_algorithms": false
+    },
+    "window_ratio": 1.0012,
+    "window_ratio_vs_frozen": 0.0016,
+    "run_status": "ok",
+    "wall_s": 67.3,
+    "fingerprint": {
+     "argv": [
+      "torchrun --nproc-per-node=1",
+      "timing.py",
+      "--data-root",
+      "/root/gpufree-data/cotracker_assets/data/kubric/kubric_movi_f_120_frames_dense/movi_f",
+      "--warmup",
+      "10",
+      "--window",
+      "15",
+      "--repeats",
+      "2",
+      "--seed",
+      "42"
+     ],
+     "candidate_environment": {},
+     "math_mode": "default",
+     "gpus": [
+      [
+       0,
+       "GPU-3a42b715-82e8-0ca2-f1d4-7e6a8362cc97"
+      ]
+     ],
+     "compile_cache": "cold (fresh per run)",
+     "instrumentation": "none",
+     "timing_plan": [
+      10,
+      15,
+      2
+     ],
+     "versions": {
+      "python": "3.11.13",
+      "torch": "2.7.1+cu128",
+      "triton": "3.3.1",
+      "torchvision": "0.22.1+cu128",
+      "numpy": "2.2.6",
+      "scipy": "1.17.1",
+      "imageio": "2.38.2",
+      "opencv-python": null,
+      "pillow": "11.0.0"
+     }
+    },
+    "log": "/root/gpufree-data/work/cotracker-r47-verification/ws/runs/clawo-final/1128_175831/timing_ref_a.log"
+   },
+   "cand": {
+    "status": "ok",
+    "problems": [],
+    "window_s": [
+     4.206,
+     4.209
+    ],
+    "total_s": 8.415,
+    "iterations_timed": 30,
+    "s_per_iteration": 0.2805,
+    "peak_memory_allocated_gib": 31.31,
+    "peak_memory_reserved_gib": 32.92,
+    "startup_to_first_iteration_s": 129.3,
+    "process_wall_s": 152.1,
+    "math_flags_at_end": {
+     "matmul_tf32": false,
+     "cudnn_tf32": true,
+     "cudnn_benchmark": false,
+     "cudnn_deterministic": false,
+     "deterministic_algorithms": false
+    },
+    "window_ratio": 0.9991,
+    "window_ratio_vs_frozen": -0.0005,
+    "run_status": "ok",
+    "wall_s": 152.1,
+    "fingerprint": {
+     "argv": [
+      "torchrun --nproc-per-node=1",
+      "timing.py",
+      "--data-root",
+      "/root/gpufree-data/cotracker_assets/data/kubric/kubric_movi_f_120_frames_dense/movi_f",
+      "--warmup",
+      "10",
+      "--window",
+      "15",
+      "--repeats",
+      "2",
+      "--seed",
+      "42"
+     ],
+     "candidate_environment": {
+      "COTRACKER_OPT_BATCH_QUERIES": "1",
+      "COTRACKER_OPT_PATCH_CORR": "1",
+      "COTRACKER_OPT_GATHER_PATCH_GRAD": "1",
+      "COTRACKER_OPT_SDPA": "1",
+      "COTRACKER_OPT_NHWC_ENCODER": "1",
+      "COTRACKER_OPT_ALIGN_CORR_MLP": "1",
+      "COTRACKER_OPT_PACK_PIXEL_ROWS": "1",
+      "COTRACKER_OPT_GROUP_PATCH_GRAD": "1",
+      "COTRACKER_OPT_COMPILE_UPDATEFORMER": "1",
+      "COTRACKER_OPT_FUSE_ENCODER_ACT": "1",
+      "COTRACKER_OPT_NATIVE_NORM_ADJOINT": "1",
+      "COTRACKER_OPT_DIRECT_SUPPORT": "1",
+      "COTRACKER_OPT_SAVE_PATCH": "1",
+      "COTRACKER_OPT_SHORT_ATTENTION": "1",
+      "COTRACKER_OPT_FUSE_FEATURE_PYRAMID": "1",
+      "COTRACKER_OPT_RESIZE_CONCAT": "1",
+      "COTRACKER_OPT_RECT_ATTENTION": "1",
+      "COTRACKER_OPT_COMPILE_UPDATE_INPUT": "1",
+      "COTRACKER_OPT_PRESERVE_UPDATE_CASTS": "1",
+      "COTRACKER_OPT_FUSE_RESIDUAL": "1",
+      "COTRACKER_OPT_TILE_NORM_BIAS_GRAD": "1",
+      "COTRACKER_OPT_SHARED_PATCH_EDGES": "1",
+      "COTRACKER_OPT_GRAPH_UPDATEFORMER": "1",
+      "COTRACKER_OPT_NATIVE_NORM_STATS": "1",
+      "COTRACKER_OPT_NATIVE_STEM_CONV": "1",
+      "COTRACKER_OPT_SPLIT_CORR_TAIL": "1"
+     },
+     "math_mode": "default",
+     "gpus": [
+      [
+       0,
+       "GPU-3a42b715-82e8-0ca2-f1d4-7e6a8362cc97"
+      ]
+     ],
+     "compile_cache": "cold (fresh per run)",
+     "instrumentation": "none",
+     "timing_plan": [
+      10,
+      15,
+      2
+     ],
+     "versions": {
+      "python": "3.11.13",
+      "torch": "2.7.1+cu128",
+      "triton": "3.3.1",
+      "torchvision": "0.22.1+cu128",
+      "numpy": "2.2.6",
+      "scipy": "1.17.1",
+      "imageio": "2.38.2",
+      "opencv-python": null,
+      "pillow": "11.0.0"
+     }
+    },
+    "log": "/root/gpufree-data/work/cotracker-r47-verification/ws/runs/clawo-final/1128_175831/timing_cand.log"
+   },
+   "ref_b": {
+    "status": "ok",
+    "problems": [],
+    "window_s": [
+     13.082,
+     13.066
+    ],
+    "total_s": 26.148,
+    "iterations_timed": 30,
+    "s_per_iteration": 0.8716,
+    "peak_memory_allocated_gib": 35.46,
+    "peak_memory_reserved_gib": 38.5,
+    "startup_to_first_iteration_s": 28.1,
+    "process_wall_s": 67.9,
+    "math_flags_at_end": {
+     "matmul_tf32": false,
+     "cudnn_tf32": true,
+     "cudnn_benchmark": false,
+     "cudnn_deterministic": false,
+     "deterministic_algorithms": false
+    },
+    "window_ratio": 1.0012,
+    "window_ratio_vs_frozen": 0.0016,
+    "run_status": "ok",
+    "wall_s": 67.9,
+    "fingerprint": {
+     "argv": [
+      "torchrun --nproc-per-node=1",
+      "timing.py",
+      "--data-root",
+      "/root/gpufree-data/cotracker_assets/data/kubric/kubric_movi_f_120_frames_dense/movi_f",
+      "--warmup",
+      "10",
+      "--window",
+      "15",
+      "--repeats",
+      "2",
+      "--seed",
+      "42"
+     ],
+     "candidate_environment": {},
+     "math_mode": "default",
+     "gpus": [
+      [
+       0,
+       "GPU-3a42b715-82e8-0ca2-f1d4-7e6a8362cc97"
+      ]
+     ],
+     "compile_cache": "cold (fresh per run)",
+     "instrumentation": "none",
+     "timing_plan": [
+      10,
+      15,
+      2
+     ],
+     "versions": {
+      "python": "3.11.13",
+      "torch": "2.7.1+cu128",
+      "triton": "3.3.1",
+      "torchvision": "0.22.1+cu128",
+      "numpy": "2.2.6",
+      "scipy": "1.17.1",
+      "imageio": "2.38.2",
+      "opencv-python": null,
+      "pillow": "11.0.0"
+     }
+    },
+    "log": "/root/gpufree-data/work/cotracker-r47-verification/ws/runs/clawo-final/1128_175831/timing_ref_b.log"
+   }
+  },
+  "fingerprint_diffs": {
+   "cand": [],
+   "ref_b": []
+  },
+  "reference_pair_window_spread": [
+   0.001,
+   0.001
+  ],
+  "problems": [],
+  "benefit": {
+   "speedup": 3.1058,
+   "speedup_bar": 1.02,
+   "peak_memory_allocated_gib": 31.31,
+   "reference_peak_memory_allocated_gib": 35.46,
+   "passed": true
+  }
+ },
+ "source_digest": "519269928575fbcaa76ce8b0b73c49de39553253a5dbdc4a0a8005b0ad732a05",
+ "inputs": [
+  {
+   "when": "start",
+   "ok": true,
+   "mismatches": {},
+   "checked": 2425,
+   "seconds": 3.0
+  },
+  {
+   "when": "end",
+   "ok": true,
+   "mismatches": {},
+   "checked": 2425,
+   "seconds": 3.5
+  }
+ ],
+ "cost": {
+  "gpu_hours": 0.175,
+  "gpu_runs": 5,
+  "method": "GPU lock hold time x 1 GPU(s) (startup, warmup and failed runs included)"
+ },
+ "evaluator_sha256": "22b5b250dff76f34d0ae09e36181e60176bdf6690aed1188c1d7868fcf87445a",
+ "finished": "2026-11-28T18:09:50"
+}

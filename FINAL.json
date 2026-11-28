@@ -1,0 +1,4 @@
+{
+  "tree": "targets/candidate-r38",
+  "config": "configs/native_encoder.json"
+}

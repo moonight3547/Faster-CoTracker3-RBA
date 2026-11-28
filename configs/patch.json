@@ -1,0 +1,6 @@
+{
+  "environment": {
+    "COTRACKER_OPT_BATCH_QUERIES": "1",
+    "COTRACKER_OPT_PATCH_CORR": "1"
+  }
+}

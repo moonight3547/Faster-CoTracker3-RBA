@@ -1,0 +1,26 @@
+{
+ "steps": 16,
+ "seed": 42,
+ "losses": [
+  6.653472,
+  2.278389,
+  7.819449,
+  4.478122,
+  2.189646,
+  1.643015,
+  6.552164,
+  3.203973,
+  4.64459,
+  3.533697,
+  3.032653,
+  4.985343,
+  9.427656,
+  7.267521,
+  4.14242,
+  3.346837
+ ],
+ "initial_loss": 6.653472,
+ "final_loss": 3.346837,
+ "all_finite": true,
+ "ckpt_path": "/root/gpufree-data/work/cotracker-ops/final/2306d7cf065c32a0/reference-e2e/e2e_ckpt.pt"
+}

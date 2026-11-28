@@ -1,0 +1,26 @@
+{
+ "steps": 16,
+ "seed": 42,
+ "losses": [
+  6.653474,
+  2.278387,
+  7.819453,
+  4.47813,
+  2.189617,
+  1.643012,
+  6.55219,
+  3.203969,
+  4.644605,
+  3.533691,
+  3.032585,
+  4.985259,
+  9.42763,
+  7.26753,
+  4.142432,
+  3.346885
+ ],
+ "initial_loss": 6.653474,
+ "final_loss": 3.346885,
+ "all_finite": true,
+ "ckpt_path": "/root/gpufree-data/rfseg_ops/cross-audit-cotracker/e2e-candidate/e2e_ckpt.pt"
+}
