@@ -1,0 +1,134 @@
+{
+ "status": "INCORRECT",
+ "final": false,
+ "n1": false,
+ "tree": "/root/gpufree-data/work/cotracker-ops/phase1/mutated_reference",
+ "config": null,
+ "environment": {},
+ "correctness": {
+  "stage": "statistical",
+  "measured_tier": "N1",
+  "numerics": {
+   "status": "INCORRECT",
+   "measured_tier": "N1",
+   "report": "/root/gpufree-data/work/cotracker-ops/phase1/negative_full/compare.json",
+   "errors": 0,
+   "exact_failures": [],
+   "bitwise": false,
+   "summary": {
+    "thresholds_sha256": "00547f774824b32c78bafc0445f2d66831198e5f8deb3f6fa7b1c52e70741390",
+    "errors": 0,
+    "exact_failures": 0,
+    "violations": 1454,
+    "arbitration": 0,
+    "unresolved": 1454,
+    "excluded": 0,
+    "dtype_changes": 0,
+    "precision_mode_changes": 0,
+    "checked": 1886,
+    "bitwise_identical": 378,
+    "closest": 10,
+    "traced_only_cases": 0,
+    "bitwise_trusted": true
+   }
+  },
+  "trajectory": {
+   "seeds": [
+    42
+   ],
+   "sigma_k": 3.0,
+   "endpoints": {
+    "total_loss": {
+     "state": "beyond",
+     "mean": -1.0368103086948395,
+     "sigma_seed": 0.26883926924236784,
+     "bound": 0.8065178077271036,
+     "mean_in_sigma": -3.8566177910568538,
+     "diffs": [
+      -1.0368103086948395
+     ]
+    },
+    "coord_vis_loss": {
+     "state": "within",
+     "mean": -0.00019149109721183777,
+     "sigma_seed": 0.2655080625971489,
+     "bound": 0.7965241877914466,
+     "mean_in_sigma": -0.0007212251686020704,
+     "diffs": [
+      -0.00019149109721183777
+     ]
+    },
+    "vis_loss": {
+     "state": "beyond",
+     "mean": -0.4387996792793274,
+     "sigma_seed": 0.010721706307608549,
+     "bound": 0.03216511892282565,
+     "mean_in_sigma": -40.92629164519622,
+     "diffs": [
+      -0.4387996792793274
+     ]
+    },
+    "conf_loss": {
+     "state": "beyond",
+     "mean": -0.5978371500968933,
+     "sigma_seed": 0.008522679376888727,
+     "bound": 0.02556803813066618,
+     "mean_in_sigma": -70.14661981982697,
+     "diffs": [
+      -0.5978371500968933
+     ]
+    },
+    "step_delta_top1_fnet": {
+     "state": "beyond",
+     "mean": 9.476194226077847e-07,
+     "sigma_seed": 7.913197473373374e-08,
+     "bound": 2.3739592420120122e-07,
+     "mean_in_sigma": 11.975177237726852,
+     "diffs": [
+      9.476194226077847e-07
+     ]
+    },
+    "step_delta_top1_updateformer": {
+     "state": "beyond",
+     "mean": -2.8454334424397336e-06,
+     "sigma_seed": 4.0918639915327123e-07,
+     "bound": 1.2275591974598138e-06,
+     "mean_in_sigma": -6.9538807944931325,
+     "diffs": [
+      -2.8454334424397336e-06
+     ]
+    }
+   },
+   "verdict": "different",
+   "report": "/root/gpufree-data/work/cotracker-ops/phase1/negative_full/traj_report_1.json"
+  },
+  "passed": false,
+  "verdict": "different",
+  "note": "endpoint bias exceeds 3.0 x frozen reference seed sigma"
+ },
+ "performance": null,
+ "source_digest": "e212cdabaf0413f80c7ca0873c1a8f412f9140fcbd21848880e95e90db7a051f",
+ "inputs": [
+  {
+   "when": "start",
+   "ok": true,
+   "mismatches": {},
+   "checked": 2425,
+   "seconds": 3.4
+  },
+  {
+   "when": "end",
+   "ok": true,
+   "mismatches": {},
+   "checked": 2425,
+   "seconds": 3.3
+  }
+ ],
+ "cost": {
+  "gpu_hours": 0.0359,
+  "gpu_runs": 2,
+  "method": "GPU lock hold time x 1 GPU(s) (startup, warmup and failed runs included)"
+ },
+ "evaluator_sha256": "22b5b250dff76f34d0ae09e36181e60176bdf6690aed1188c1d7868fcf87445a",
+ "finished": "2026-11-28T13:14:58"
+}

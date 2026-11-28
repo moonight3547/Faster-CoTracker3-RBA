@@ -1,0 +1,39 @@
+{
+  "case": {
+    "steps": 24,
+    "phase": "train",
+    "strict_deterministic": false
+  },
+  "endpoints": [
+    {
+      "name": "total_loss",
+      "loss": "total_loss",
+      "steps": [16, 24]
+    },
+    {
+      "name": "coord_vis_loss",
+      "loss": "coord_vis_loss",
+      "steps": [16, 24]
+    },
+    {
+      "name": "vis_loss",
+      "loss": "vis_loss",
+      "steps": [16, 24]
+    },
+    {
+      "name": "conf_loss",
+      "loss": "conf_loss",
+      "steps": [16, 24]
+    },
+    {
+      "name": "step_delta_top1_fnet",
+      "loss": "step_delta_top1/fnet",
+      "steps": [2, 6]
+    },
+    {
+      "name": "step_delta_top1_updateformer",
+      "loss": "step_delta_top1/updateformer",
+      "steps": [2, 6]
+    }
+  ]
+}

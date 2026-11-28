@@ -1,0 +1,1 @@
+/goal Read GOAL.md and optimize targets/candidate/ so that `python3 bench/bench.py check --tree targets/candidate --config <switch.json> --out <dir>` returns status PASS with performance.speedup >= 2.5 (minimum >= 1.5), confirmed by `e2e`, following the profile-first per-round rules and logging every round in WORK_LOG.md.

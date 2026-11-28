@@ -1,0 +1,287 @@
+{
+ "status": "ok",
+ "runs": {
+  "ref_a": {
+   "status": "ok",
+   "problems": [],
+   "window_s": [
+    13.082,
+    13.08
+   ],
+   "total_s": 26.162,
+   "iterations_timed": 30,
+   "s_per_iteration": 0.8721,
+   "peak_memory_allocated_gib": 35.46,
+   "peak_memory_reserved_gib": 38.5,
+   "startup_to_first_iteration_s": 28.2,
+   "process_wall_s": 67.9,
+   "math_flags_at_end": {
+    "matmul_tf32": false,
+    "cudnn_tf32": true,
+    "cudnn_benchmark": false,
+    "cudnn_deterministic": false,
+    "deterministic_algorithms": false
+   },
+   "window_ratio": 1.0001,
+   "run_status": "ok",
+   "wall_s": 67.9,
+   "fingerprint": {
+    "argv": [
+     "torchrun --nproc-per-node=1",
+     "timing.py",
+     "--data-root",
+     "/root/gpufree-data/cotracker_assets/data/kubric/kubric_movi_f_120_frames_dense/movi_f",
+     "--warmup",
+     "10",
+     "--window",
+     "15",
+     "--repeats",
+     "2",
+     "--seed",
+     "42"
+    ],
+    "candidate_environment": {},
+    "math_mode": "default",
+    "gpus": [
+     [
+      0,
+      "GPU-3a42b715-82e8-0ca2-f1d4-7e6a8362cc97"
+     ]
+    ],
+    "compile_cache": "cold (fresh per run)",
+    "instrumentation": "none",
+    "timing_plan": [
+     10,
+     15,
+     2
+    ],
+    "versions": {
+     "python": "3.11.13",
+     "torch": "2.7.1+cu128",
+     "triton": "3.3.1",
+     "torchvision": "0.22.1+cu128",
+     "numpy": "2.2.6",
+     "scipy": "1.17.1",
+     "imageio": "2.38.2",
+     "opencv-python": null,
+     "pillow": "11.0.0"
+    }
+   },
+   "log": "/root/gpufree-data/Faster-CoTracker3/runs/formulation/baseline_timing/timing_ref_a.log"
+  },
+  "ref_b": {
+   "status": "ok",
+   "problems": [],
+   "window_s": [
+    13.051,
+    13.052
+   ],
+   "total_s": 26.103,
+   "iterations_timed": 30,
+   "s_per_iteration": 0.8701,
+   "peak_memory_allocated_gib": 35.46,
+   "peak_memory_reserved_gib": 38.5,
+   "startup_to_first_iteration_s": 27.6,
+   "process_wall_s": 67.2,
+   "math_flags_at_end": {
+    "matmul_tf32": false,
+    "cudnn_tf32": true,
+    "cudnn_benchmark": false,
+    "cudnn_deterministic": false,
+    "deterministic_algorithms": false
+   },
+   "window_ratio": 0.9999,
+   "run_status": "ok",
+   "wall_s": 67.2,
+   "fingerprint": {
+    "argv": [
+     "torchrun --nproc-per-node=1",
+     "timing.py",
+     "--data-root",
+     "/root/gpufree-data/cotracker_assets/data/kubric/kubric_movi_f_120_frames_dense/movi_f",
+     "--warmup",
+     "10",
+     "--window",
+     "15",
+     "--repeats",
+     "2",
+     "--seed",
+     "42"
+    ],
+    "candidate_environment": {},
+    "math_mode": "default",
+    "gpus": [
+     [
+      0,
+      "GPU-3a42b715-82e8-0ca2-f1d4-7e6a8362cc97"
+     ]
+    ],
+    "compile_cache": "cold (fresh per run)",
+    "instrumentation": "none",
+    "timing_plan": [
+     10,
+     15,
+     2
+    ],
+    "versions": {
+     "python": "3.11.13",
+     "torch": "2.7.1+cu128",
+     "triton": "3.3.1",
+     "torchvision": "0.22.1+cu128",
+     "numpy": "2.2.6",
+     "scipy": "1.17.1",
+     "imageio": "2.38.2",
+     "opencv-python": null,
+     "pillow": "11.0.0"
+    }
+   },
+   "log": "/root/gpufree-data/Faster-CoTracker3/runs/formulation/baseline_timing/timing_ref_b.log"
+  },
+  "ref_c": {
+   "status": "ok",
+   "problems": [],
+   "window_s": [
+    13.171,
+    13.185
+   ],
+   "total_s": 26.356,
+   "iterations_timed": 30,
+   "s_per_iteration": 0.8785,
+   "peak_memory_allocated_gib": 35.46,
+   "peak_memory_reserved_gib": 38.5,
+   "startup_to_first_iteration_s": 28.2,
+   "process_wall_s": 68.2,
+   "math_flags_at_end": {
+    "matmul_tf32": false,
+    "cudnn_tf32": true,
+    "cudnn_benchmark": false,
+    "cudnn_deterministic": false,
+    "deterministic_algorithms": false
+   },
+   "window_ratio": 0.9989,
+   "run_status": "ok",
+   "wall_s": 68.2,
+   "fingerprint": {
+    "argv": [
+     "torchrun --nproc-per-node=1",
+     "timing.py",
+     "--data-root",
+     "/root/gpufree-data/cotracker_assets/data/kubric/kubric_movi_f_120_frames_dense/movi_f",
+     "--warmup",
+     "10",
+     "--window",
+     "15",
+     "--repeats",
+     "2",
+     "--seed",
+     "42"
+    ],
+    "candidate_environment": {},
+    "math_mode": "default",
+    "gpus": [
+     [
+      0,
+      "GPU-3a42b715-82e8-0ca2-f1d4-7e6a8362cc97"
+     ]
+    ],
+    "compile_cache": "cold (fresh per run)",
+    "instrumentation": "none",
+    "timing_plan": [
+     10,
+     15,
+     2
+    ],
+    "versions": {
+     "python": "3.11.13",
+     "torch": "2.7.1+cu128",
+     "triton": "3.3.1",
+     "torchvision": "0.22.1+cu128",
+     "numpy": "2.2.6",
+     "scipy": "1.17.1",
+     "imageio": "2.38.2",
+     "opencv-python": null,
+     "pillow": "11.0.0"
+    }
+   },
+   "log": "/root/gpufree-data/Faster-CoTracker3/runs/formulation/baseline_timing/timing_ref_c.log"
+  }
+ },
+ "total_s_runs": [
+  26.162,
+  26.103,
+  26.356
+ ],
+ "total_s": 26.207,
+ "s_per_iteration": 0.8736,
+ "window_ratio": 0.9996,
+ "peak_memory_allocated_gib": 35.46,
+ "spread": 0.0097,
+ "rng_fingerprints": {
+  "0": [
+   "13c144b159a33a73",
+   "c2b8cd4a9b5d07c3",
+   "7b029298bd2390e0",
+   "ed1899950d649f24",
+   "e6e453fe906c779e",
+   "ae629d368bd72791",
+   "aafaf5224578357a",
+   "e3d88d8c9db3cdfb",
+   "74b8408eccdcaa04",
+   "a8ff0ed666117abf",
+   "8e8549c7e67aabe8",
+   "7f8a137e8350d11e",
+   "2b3008268d2ed6ad",
+   "b809e11dc87b8f19",
+   "59b0073f3051939d",
+   "0d78b2076d2ea845",
+   "685b6aaafab664c0",
+   "585e617fdf072ecb",
+   "c1cf44e13809e805",
+   "8111faf863be3863",
+   "c03e2b6b7c890bc5",
+   "eb7fb8a62d46d3ac",
+   "46a97c0b26f733ae",
+   "b9243b5157c72174",
+   "40221ff84d55b726",
+   "793b00996204945a",
+   "3ef7da05682bd963",
+   "8c8d8769bb8a4a03",
+   "1aedba46ab7d3fb0",
+   "addb8e2e75a7adfc",
+   "990582ea8ac53e8f",
+   "8de67ccd10060768",
+   "e4b5111d780963d1",
+   "434f746e266a2331",
+   "96f2ebbb48ee06ca",
+   "bc7385a0a97ce39e",
+   "87723c821174d7e2",
+   "bac604b262e99454",
+   "01329608ba03c486",
+   "985ccbac21ee0717"
+  ]
+ },
+ "rng_identical_across_runs": true,
+ "inputs": [
+  {
+   "when": "start",
+   "ok": true,
+   "mismatches": {},
+   "checked": 0,
+   "seconds": 0.0
+  },
+  {
+   "when": "end",
+   "ok": true,
+   "mismatches": {},
+   "checked": 0,
+   "seconds": 0.0
+  }
+ ],
+ "cost": {
+  "gpu_hours": 0.0649,
+  "gpu_runs": 3,
+  "method": "GPU lock hold time x 1 GPU(s) (startup, warmup and failed runs included)"
+ },
+ "evaluator_sha256": "46a38a899fe6f0382a58edd3066d26f6cf18d4b6182f600890ca020b1ee19f40",
+ "finished": "2026-11-28T12:31:00"
+}

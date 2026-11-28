@@ -1,0 +1,340 @@
+{
+ "schema": "numerics-trajectory@1",
+ "adapter": "cotracker3_kubric",
+ "case": {
+  "steps": 24,
+  "phase": "train",
+  "strict_deterministic": false,
+  "name": "traj_s43",
+  "seed": 43
+ },
+ "rank": 0,
+ "world_size": 1,
+ "torch": "2.7.1+cu128",
+ "math_mode": {
+  "matmul.allow_tf32": false,
+  "cudnn.allow_tf32": true,
+  "float32_matmul_precision": "highest",
+  "matmul.fp16_reduced_precision_reduction": true,
+  "matmul.bf16_reduced_precision_reduction": true,
+  "sdp.flash": true,
+  "sdp.mem_efficient": true,
+  "sdp.math": true,
+  "cudnn.deterministic": true,
+  "deterministic_algorithms": true
+ },
+ "steps": [
+  {
+   "step": 0,
+   "phase": "train",
+   "losses": {
+    "total_loss": 5.709965705871582,
+    "coord_vis_loss": 3.9356606006622314,
+    "coord_invis_loss": 0.5134583711624146,
+    "vis_loss": 0.6461427211761475,
+    "conf_loss": 0.6147040128707886,
+    "step_delta_top1/fnet": 1.177095373350312e-05,
+    "step_delta_top1/updateformer": 1.977110314197594e-05
+   }
+  },
+  {
+   "step": 1,
+   "phase": "train",
+   "losses": {
+    "total_loss": 2.521047592163086,
+    "coord_vis_loss": 1.0515717267990112,
+    "coord_invis_loss": 0.25014644861221313,
+    "vis_loss": 0.5440658926963806,
+    "conf_loss": 0.6752634048461914,
+    "step_delta_top1/fnet": 1.11450354283575e-05,
+    "step_delta_top1/updateformer": 1.9578841798490738e-05
+   }
+  },
+  {
+   "step": 2,
+   "phase": "train",
+   "losses": {
+    "total_loss": 7.303831577301025,
+    "coord_vis_loss": 5.78084135055542,
+    "coord_invis_loss": 0.41560667753219604,
+    "vis_loss": 0.6182854175567627,
+    "conf_loss": 0.4890981912612915,
+    "step_delta_top1/fnet": 1.0887856247295117e-05,
+    "step_delta_top1/updateformer": 1.9156960510856494e-05
+   }
+  },
+  {
+   "step": 3,
+   "phase": "train",
+   "losses": {
+    "total_loss": 3.9599483013153076,
+    "coord_vis_loss": 2.127500295639038,
+    "coord_invis_loss": 0.7173941135406494,
+    "vis_loss": 0.5686379671096802,
+    "conf_loss": 0.5464161038398743,
+    "step_delta_top1/fnet": 1.08683910763251e-05,
+    "step_delta_top1/updateformer": 1.8151762596579234e-05
+   }
+  },
+  {
+   "step": 4,
+   "phase": "train",
+   "losses": {
+    "total_loss": 2.4893059730529785,
+    "coord_vis_loss": 0.9026551246643066,
+    "coord_invis_loss": 0.48951849341392517,
+    "vis_loss": 0.45763060450553894,
+    "conf_loss": 0.6395018100738525,
+    "step_delta_top1/fnet": 1.042000225094274e-05,
+    "step_delta_top1/updateformer": 1.806976771025174e-05
+   }
+  },
+  {
+   "step": 5,
+   "phase": "train",
+   "losses": {
+    "total_loss": 1.6925303936004639,
+    "coord_vis_loss": 0.5400843620300293,
+    "coord_invis_loss": 0.13099011778831482,
+    "vis_loss": 0.3533898890018463,
+    "conf_loss": 0.6680659651756287,
+    "step_delta_top1/fnet": 9.56004069766178e-06,
+    "step_delta_top1/updateformer": 1.8334636547969758e-05
+   }
+  },
+  {
+   "step": 6,
+   "phase": "train",
+   "losses": {
+    "total_loss": 4.38921594619751,
+    "coord_vis_loss": 3.033289670944214,
+    "coord_invis_loss": 0.32084962725639343,
+    "vis_loss": 0.39839887619018555,
+    "conf_loss": 0.6366779208183289,
+    "step_delta_top1/fnet": 9.121439730237894e-06,
+    "step_delta_top1/updateformer": 1.7862211312577733e-05
+   }
+  },
+  {
+   "step": 7,
+   "phase": "train",
+   "losses": {
+    "total_loss": 3.3751354217529297,
+    "coord_vis_loss": 1.804710030555725,
+    "coord_invis_loss": 0.4947514235973358,
+    "vis_loss": 0.5213479399681091,
+    "conf_loss": 0.554326057434082,
+    "step_delta_top1/fnet": 9.296850480082371e-06,
+    "step_delta_top1/updateformer": 1.5833621911114403e-05
+   }
+  },
+  {
+   "step": 8,
+   "phase": "train",
+   "losses": {
+    "total_loss": 4.183035850524902,
+    "coord_vis_loss": 2.82368540763855,
+    "coord_invis_loss": 0.32316455245018005,
+    "vis_loss": 0.4314677119255066,
+    "conf_loss": 0.6047180891036987,
+    "step_delta_top1/fnet": 9.385203694281783e-06,
+    "step_delta_top1/updateformer": 1.60414324994713e-05
+   }
+  },
+  {
+   "step": 9,
+   "phase": "train",
+   "losses": {
+    "total_loss": 4.078100204467773,
+    "coord_vis_loss": 2.6231582164764404,
+    "coord_invis_loss": 0.39916709065437317,
+    "vis_loss": 0.5111587047576904,
+    "conf_loss": 0.5446162223815918,
+    "step_delta_top1/fnet": 9.383135379307946e-06,
+    "step_delta_top1/updateformer": 1.4088320299935286e-05
+   }
+  },
+  {
+   "step": 10,
+   "phase": "train",
+   "losses": {
+    "total_loss": 1.4998095035552979,
+    "coord_vis_loss": 0.5310645699501038,
+    "coord_invis_loss": 0.13177728652954102,
+    "vis_loss": 0.2732907831668854,
+    "conf_loss": 0.5636768341064453,
+    "step_delta_top1/fnet": 8.853508585492488e-06,
+    "step_delta_top1/updateformer": 1.4327108467585264e-05
+   }
+  },
+  {
+   "step": 11,
+   "phase": "train",
+   "losses": {
+    "total_loss": 5.673923492431641,
+    "coord_vis_loss": 4.132325649261475,
+    "coord_invis_loss": 0.35920897126197815,
+    "vis_loss": 0.7029350996017456,
+    "conf_loss": 0.4794537425041199,
+    "step_delta_top1/fnet": 8.835203743728925e-06,
+    "step_delta_top1/updateformer": 1.134553573995114e-05
+   }
+  },
+  {
+   "step": 12,
+   "phase": "train",
+   "losses": {
+    "total_loss": 9.477084159851074,
+    "coord_vis_loss": 7.5094499588012695,
+    "coord_invis_loss": 0.6449596881866455,
+    "vis_loss": 0.7606284022331238,
+    "conf_loss": 0.5620460510253906,
+    "step_delta_top1/fnet": 8.461339927056212e-06,
+    "step_delta_top1/updateformer": 1.0196710342216589e-05
+   }
+  },
+  {
+   "step": 13,
+   "phase": "train",
+   "losses": {
+    "total_loss": 7.3626275062561035,
+    "coord_vis_loss": 5.679139614105225,
+    "coord_invis_loss": 0.4246314764022827,
+    "vis_loss": 0.6095260381698608,
+    "conf_loss": 0.6493302583694458,
+    "step_delta_top1/fnet": 8.463577883462262e-06,
+    "step_delta_top1/updateformer": 1.0346531964694922e-05
+   }
+  },
+  {
+   "step": 14,
+   "phase": "train",
+   "losses": {
+    "total_loss": 3.7533960342407227,
+    "coord_vis_loss": 2.4853992462158203,
+    "coord_invis_loss": 0.22557608783245087,
+    "vis_loss": 0.4780265986919403,
+    "conf_loss": 0.5643941164016724,
+    "step_delta_top1/fnet": 9.155543776531969e-06,
+    "step_delta_top1/updateformer": 1.1394602479380436e-05
+   }
+  },
+  {
+   "step": 15,
+   "phase": "train",
+   "losses": {
+    "total_loss": 3.40181827545166,
+    "coord_vis_loss": 2.1756558418273926,
+    "coord_invis_loss": 0.18181639909744263,
+    "vis_loss": 0.363101601600647,
+    "conf_loss": 0.6812442541122437,
+    "step_delta_top1/fnet": 8.548757043833824e-06,
+    "step_delta_top1/updateformer": 1.123675011765025e-05
+   }
+  },
+  {
+   "step": 16,
+   "phase": "train",
+   "losses": {
+    "total_loss": 5.528295516967773,
+    "coord_vis_loss": 3.91947340965271,
+    "coord_invis_loss": 0.5195249319076538,
+    "vis_loss": 0.4145392179489136,
+    "conf_loss": 0.674757719039917,
+    "step_delta_top1/fnet": 8.080619161112487e-06,
+    "step_delta_top1/updateformer": 1.2231861589282372e-05
+   }
+  },
+  {
+   "step": 17,
+   "phase": "train",
+   "losses": {
+    "total_loss": 2.2325620651245117,
+    "coord_vis_loss": 1.0605900287628174,
+    "coord_invis_loss": 0.26406267285346985,
+    "vis_loss": 0.30615943670272827,
+    "conf_loss": 0.6017497777938843,
+    "step_delta_top1/fnet": 7.732136571741483e-06,
+    "step_delta_top1/updateformer": 8.764604772033845e-06
+   }
+  },
+  {
+   "step": 18,
+   "phase": "train",
+   "losses": {
+    "total_loss": 7.211740970611572,
+    "coord_vis_loss": 5.577893257141113,
+    "coord_invis_loss": 0.43108877539634705,
+    "vis_loss": 0.6836131811141968,
+    "conf_loss": 0.5191453695297241,
+    "step_delta_top1/fnet": 7.765452210151125e-06,
+    "step_delta_top1/updateformer": 9.910097444210041e-06
+   }
+  },
+  {
+   "step": 19,
+   "phase": "train",
+   "losses": {
+    "total_loss": 3.9618582725524902,
+    "coord_vis_loss": 2.1472928524017334,
+    "coord_invis_loss": 0.71086186170578,
+    "vis_loss": 0.5874201655387878,
+    "conf_loss": 0.5162831544876099,
+    "step_delta_top1/fnet": 8.758948876096508e-06,
+    "step_delta_top1/updateformer": 1.0672101148661928e-05
+   }
+  },
+  {
+   "step": 20,
+   "phase": "train",
+   "losses": {
+    "total_loss": 2.4024739265441895,
+    "coord_vis_loss": 0.9549123644828796,
+    "coord_invis_loss": 0.4759899079799652,
+    "vis_loss": 0.4168892800807953,
+    "conf_loss": 0.5546823740005493,
+    "step_delta_top1/fnet": 8.652840795713763e-06,
+    "step_delta_top1/updateformer": 8.6637431812103e-06
+   }
+  },
+  {
+   "step": 21,
+   "phase": "train",
+   "losses": {
+    "total_loss": 1.6071794033050537,
+    "coord_vis_loss": 0.5532586574554443,
+    "coord_invis_loss": 0.15545538067817688,
+    "vis_loss": 0.3013129234313965,
+    "conf_loss": 0.5971525311470032,
+    "step_delta_top1/fnet": 8.148612736973023e-06,
+    "step_delta_top1/updateformer": 7.707073980540202e-06
+   }
+  },
+  {
+   "step": 22,
+   "phase": "train",
+   "losses": {
+    "total_loss": 4.4668354988098145,
+    "coord_vis_loss": 3.1134133338928223,
+    "coord_invis_loss": 0.3172927796840668,
+    "vis_loss": 0.38253656029701233,
+    "conf_loss": 0.6535927653312683,
+    "step_delta_top1/fnet": 7.717934646610626e-06,
+    "step_delta_top1/updateformer": 6.3026794061129e-06
+   }
+  },
+  {
+   "step": 23,
+   "phase": "train",
+   "losses": {
+    "total_loss": 3.3870630264282227,
+    "coord_vis_loss": 1.79965341091156,
+    "coord_invis_loss": 0.5159966349601746,
+    "vis_loss": 0.5210564732551575,
+    "conf_loss": 0.5503565073013306,
+    "step_delta_top1/fnet": 9.277404883918775e-06,
+    "step_delta_top1/updateformer": 8.754397342874536e-06
+   }
+  }
+ ]
+}

@@ -1,0 +1,89 @@
+{
+ "status": "PASS",
+ "thresholds_sha256": "00547f774824b32c78bafc0445f2d66831198e5f8deb3f6fa7b1c52e70741390",
+ "errors": [],
+ "exact_failures": [],
+ "violations": [],
+ "arbitration": [],
+ "unresolved": [],
+ "excluded": {},
+ "dtype_changes": [],
+ "precision_mode_changes": [],
+ "checked": 1886,
+ "bitwise_identical": 958,
+ "closest": [
+  {
+   "ratio": 0.5,
+   "where": "train_2step r0 s1",
+   "tensor": "loss/vis_loss",
+   "rel_err": 8.483679577226991e-06,
+   "gate": 1.6967359154453982e-05
+  },
+  {
+   "ratio": 0.5,
+   "where": "train_2step r0 s1",
+   "tensor": "loss/total_loss",
+   "rel_err": 2.825369558338231e-06,
+   "gate": 5.650739116676462e-06
+  },
+  {
+   "ratio": 0.5,
+   "where": "train_2step r0 s1",
+   "tensor": "loss/coord_vis_loss",
+   "rel_err": 8.171806575852751e-07,
+   "gate": 1.6343613151705502e-06
+  },
+  {
+   "ratio": 0.5,
+   "where": "train_2step r0 s1",
+   "tensor": "loss/conf_loss",
+   "rel_err": 4.178078220445639e-06,
+   "gate": 8.356156440891279e-06
+  },
+  {
+   "ratio": 0.3893493320132484,
+   "where": "train_2step r0 s1",
+   "tensor": "loss/step_delta_top1/updateformer",
+   "rel_err": 2.112775787567546e-06,
+   "gate": 5.426427153843568e-06
+  },
+  {
+   "ratio": 0.33333333333333337,
+   "where": "train_2step r0 s1",
+   "tensor": "optim/adamw/cotracker.updateformer.vis_conf_head.bias/exp_avg_sq",
+   "rel_err": 8.52348080100859e-06,
+   "gate": 2.5570442403025767e-05
+  },
+  {
+   "ratio": 0.33333333333333337,
+   "where": "train_2step r0 s1",
+   "tensor": "optim/adamw/cotracker.updateformer.time_blocks.2.mlp.fc2.bias/exp_avg_sq",
+   "rel_err": 0.0009662041261295178,
+   "gate": 0.002898612378388553
+  },
+  {
+   "ratio": 0.33333333333333337,
+   "where": "train_2step r0 s1",
+   "tensor": "optim/adamw/cotracker.updateformer.time_blocks.2.mlp.fc2.bias/exp_avg",
+   "rel_err": 0.0004946667653903924,
+   "gate": 0.001484000296171177
+  },
+  {
+   "ratio": 0.33333333333333337,
+   "where": "train_2step r0 s1",
+   "tensor": "optim/adamw/cotracker.updateformer.time_blocks.2.mlp.fc1.weight/exp_avg_sq",
+   "rel_err": 0.0009400140143917891,
+   "gate": 0.002820042043175367
+  },
+  {
+   "ratio": 0.33333333333333337,
+   "where": "train_2step r0 s1",
+   "tensor": "optim/adamw/cotracker.updateformer.time_blocks.2.attn.to_out.weight/exp_avg_sq",
+   "rel_err": 0.001063103050033244,
+   "gate": 0.0031893091500997317
+  }
+ ],
+ "traced_only_cases": [],
+ "bitwise_trusted": true,
+ "measured_tier": "N1"
+}
