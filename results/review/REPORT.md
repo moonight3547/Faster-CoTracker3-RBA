@@ -22,3 +22,7 @@ The original R38 checks reported 3.0742× and 3.0937×. The [later R47 configura
 [External final](official.json) · [Independent review summary](audit.json) · [Control 1](lr102-1.json) · [Control 2](lr102-2.json) · [Reference evaluation](e2e-reference/e2e.json) · [R38 evaluation](e2e-candidate/e2e.json)
 
 The A100 runtime used RBA's direct host mode. The integrity evidence comes from the externally recorded launch hashes, the immutable source and input comparisons and the separate verification processes.
+
+## Replay from the public repository
+
+An anonymous Git fetch checked out [the reviewed source](https://github.com/moonight3547/Faster-CoTracker3-RBA/tree/b0bac92e4b81de5fe20d045d255655f18c73be93) into an empty directory on the A100. The replay reused the pinned environment and verified assets. The public reproduction command ran the original external judge and acceptance program. It returned `PASS` at **3.0782×** (870.20 → 282.70 ms/step) with 0.040% reference spread. [External check](public-replay.json) · [Commit and SHA256](public-replay-summary.json)
